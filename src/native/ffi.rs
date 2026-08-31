@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! Direct FFI bindings to libsecp256k1 DLEQ functions from PR #1651.
+//! Direct FFI bindings to libsecp256k1 DLEQ functions from PR #1802.
 //!
 //! These bindings target the internal DLEQ implementation in
 //! src/modules/silentpayments/dleq_impl.h
@@ -87,6 +87,7 @@ extern "C" {
     pub fn secp256k1_dleq_prove(
         ctx: *const secp256k1_context,
         proof: *mut secp256k1_dleq_proof,
+        output_pubkey_C: *mut secp256k1_pubkey,
         seckey32: *const c_uchar,
         pubkey_B: *const secp256k1_pubkey,
         aux_rand32: *const c_uchar,

@@ -48,11 +48,14 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 
         // Prepare proof structure
         let mut proof = ffi::secp256k1_dleq_proof { data: [0u8; 64] };
+        // C = a*B is returned by the C API but not exposed by this wrapper
+        let mut ffi_pubkey_c = ffi::secp256k1_pubkey { data: [0u8; 64] };
 
         // Call native DLEQ proof generation
         let result = ffi::secp256k1_dleq_prove(
             ctx,
             &mut proof,
+            &mut ffi_pubkey_c,
             a.as_ref().as_ptr(),
             &ffi_pubkey_b,
             aux_rand.as_ptr(),
