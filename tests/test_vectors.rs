@@ -28,7 +28,7 @@ fn to_array_64(vec: Vec<u8>) -> [u8; 64] {
 #[test]
 fn test_vectors_generate_proof() {
     let secp = Secp256k1::new();
-    let file = File::open("tests/test_vectors_generate_proof.csv")
+    let file = File::open("vendor/secp256k1/src/modules/dleq/test_vectors_generate_proof.csv")
         .expect("Failed to open test vectors file");
     let reader = BufReader::new(file);
 
@@ -159,7 +159,7 @@ fn test_vectors_generate_proof() {
 #[test]
 fn test_vectors_verify_proof() {
     let secp = Secp256k1::new();
-    let file = File::open("tests/test_vectors_verify_proof.csv")
+    let file = File::open("vendor/secp256k1/src/modules/dleq/test_vectors_verify_proof.csv")
         .expect("Failed to open test vectors file");
     let reader = BufReader::new(file);
 
@@ -287,6 +287,12 @@ fn test_vectors_verify_proof() {
                     println!("  FAILED: Expected {}, got {}", expected_success, is_valid);
                     failed += 1;
                 }
+            }
+            // The standalone backend rejects an out of range e or s with an error
+            // rather than Ok(false); either way the proof is rejected.
+            Err(e) if !expected_success => {
+                println!("  PASSED: Rejected with error ({})", e);
+                passed += 1;
             }
             Err(e) => {
                 println!("  FAILED: Verification error: {}", e);
