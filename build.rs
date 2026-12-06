@@ -48,6 +48,7 @@ fn build_secp256k1() {
     build.compile("secp256k1");
 
     // Tell cargo to recompile if the secp256k1 submodule changes
+    println!("cargo:rerun-if-env-changed=SECP256K1_SRC");
     println!("cargo:rerun-if-changed={}/src", secp_base.display());
     println!("cargo:rerun-if-changed={}/include", secp_base.display());
 }
