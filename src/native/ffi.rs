@@ -2,10 +2,9 @@
 
 //! Direct FFI bindings to libsecp256k1 DLEQ functions from PR #1802.
 //!
-//! These bindings target the internal DLEQ implementation in
-//! src/modules/silentpayments/dleq_impl.h
+//! These bindings target the public API in include/secp256k1_dleq.h.
 
-#![allow(non_camel_case_types, non_snake_case, dead_code)]
+#![allow(non_camel_case_types, non_snake_case)]
 
 use std::os::raw::{c_int, c_uchar, c_uint};
 
@@ -21,44 +20,16 @@ pub struct secp256k1_pubkey {
     pub data: [c_uchar; 64],
 }
 
-/// secp256k1 scalar (internal representation)
-#[repr(C)]
-pub struct secp256k1_scalar {
-    pub d: [u32; 8],
-}
-
-/// secp256k1 group element (affine coordinates)
-#[repr(C)]
-pub struct secp256k1_ge {
-    pub x: secp256k1_fe,
-    pub y: secp256k1_fe,
-    pub infinity: c_int,
-}
-
-/// secp256k1 field element
-#[repr(C)]
-pub struct secp256k1_fe {
-    pub n: [u32; 10],
-}
-
 // Flag type masks
 pub const SECP256K1_FLAGS_TYPE_CONTEXT: c_uint = 1 << 0;
-pub const SECP256K1_FLAGS_TYPE_COMPRESSION: c_uint = 1 << 1;
 pub const SECP256K1_FLAGS_BIT_CONTEXT_VERIFY: c_uint = 1 << 8;
 pub const SECP256K1_FLAGS_BIT_CONTEXT_SIGN: c_uint = 1 << 9;
-pub const SECP256K1_FLAGS_BIT_COMPRESSION: c_uint = 1 << 8;
 
 // Context flags
-pub const SECP256K1_CONTEXT_NONE: c_uint = SECP256K1_FLAGS_TYPE_CONTEXT;
 pub const SECP256K1_CONTEXT_SIGN: c_uint =
     SECP256K1_FLAGS_TYPE_CONTEXT | SECP256K1_FLAGS_BIT_CONTEXT_SIGN;
 pub const SECP256K1_CONTEXT_VERIFY: c_uint =
     SECP256K1_FLAGS_TYPE_CONTEXT | SECP256K1_FLAGS_BIT_CONTEXT_VERIFY;
-
-// Public key serialization flags
-pub const SECP256K1_EC_COMPRESSED: c_uint =
-    SECP256K1_FLAGS_TYPE_COMPRESSION | SECP256K1_FLAGS_BIT_COMPRESSION;
-pub const SECP256K1_EC_UNCOMPRESSED: c_uint = SECP256K1_FLAGS_TYPE_COMPRESSION;
 
 extern "C" {
     // Context management
@@ -71,6 +42,12 @@ extern "C" {
         pubkey: *mut secp256k1_pubkey,
         input: *const c_uchar,
         inputlen: usize,
+    ) -> c_int;
+
+    pub fn secp256k1_ec_pubkey_create(
+        ctx: *const secp256k1_context,
+        pubkey: *mut secp256k1_pubkey,
+        seckey: *const c_uchar,
     ) -> c_int;
 }
 

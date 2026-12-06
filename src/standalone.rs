@@ -74,9 +74,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     // Compute A = a*G and C = a*B
     let a_scalar: Scalar = (*a).into();
     let a_point = PublicKey::from_secret_key(secp, a);
-    let c_point = b
-        .mul_tweak(secp, &a_scalar)
-        .map_err(|_| DleqError::TweakFailed)?;
+    let c_point = mul_secret(b, a);
 
     // Compute t = a XOR H_aux(r)
     let aux_hash = tagged_hash(DLEQ_TAG_AUX, aux_rand);
@@ -100,7 +98,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 
     // Compute R1 = k*G and R2 = k*B
     let r1 = PublicKey::from_secret_key(secp, &k_key);
-    let r2 = b.mul_tweak(secp, &k).map_err(|_| DleqError::TweakFailed)?;
+    let r2 = mul_secret(b, &k_key);
 
     // Compute challenge e = H_challenge(A, B, C, G, R1, R2, m)
     let e = dleq_challenge(&a_point, b, &c_point, &g_point, &r1, &r2, m);
@@ -208,6 +206,19 @@ pub fn verify_dleq_proof<C: secp256k1::Verification + secp256k1::Signing>(
     let e_prime = dleq_challenge(a, b, c, &g_point, &r1, &r2, m);
 
     Ok(e == e_prime)
+}
+
+/// Computes `scalar * point` in constant time.
+///
+/// `PublicKey::mul_tweak` runs libsecp256k1's variable-time `ecmult` and must not
+/// see a secret scalar. ECDH goes through `ecmult_const` instead.
+fn mul_secret(point: &PublicKey, scalar: &SecretKey) -> PublicKey {
+    let xy = secp256k1::ecdh::shared_secret_point(point, scalar);
+    let mut uncompressed = [0u8; 65];
+    uncompressed[0] = 0x04;
+    uncompressed[1..].copy_from_slice(&xy);
+    // A nonzero scalar times a valid point is never infinity on a prime order group.
+    PublicKey::from_slice(&uncompressed).expect("valid point")
 }
 
 /// Computes a tagged hash as defined in BIP-340.
