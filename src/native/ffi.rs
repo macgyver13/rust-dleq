@@ -72,6 +72,12 @@ extern "C" {
         input: *const c_uchar,
         inputlen: usize,
     ) -> c_int;
+
+    pub fn secp256k1_ec_pubkey_create(
+        ctx: *const secp256k1_context,
+        pubkey: *mut secp256k1_pubkey,
+        seckey: *const c_uchar,
+    ) -> c_int;
 }
 
 /// DLEQ proof structure (64 bytes: e || s)

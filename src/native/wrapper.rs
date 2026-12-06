@@ -51,6 +51,8 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
         // C = a*B is returned by the C API but not exposed by this wrapper
         let mut ffi_pubkey_c = ffi::secp256k1_pubkey { data: [0u8; 64] };
 
+        let msg_ptr = m.map(|msg| msg.as_ptr()).unwrap_or(core::ptr::null());
+
         // Call native DLEQ proof generation
         let result = ffi::secp256k1_dleq_prove(
             ctx,
@@ -59,11 +61,26 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
             a.as_ref().as_ptr(),
             &ffi_pubkey_b,
             aux_rand.as_ptr(),
-            m.map(|msg| msg.as_ptr()).unwrap_or(core::ptr::null()),
+            msg_ptr,
         );
 
         if result != 1 {
             return Err(DleqError::InvalidNonce);
+        }
+
+        // BIP-374 aborts if the proof does not verify. The C API leaves that to the caller.
+        let mut ffi_pubkey_a = ffi::secp256k1_pubkey { data: [0u8; 64] };
+        if ffi::secp256k1_ec_pubkey_create(ctx, &mut ffi_pubkey_a, a.as_ref().as_ptr()) != 1
+            || ffi::secp256k1_dleq_verify(
+                ctx,
+                &proof,
+                &ffi_pubkey_a,
+                &ffi_pubkey_b,
+                &ffi_pubkey_c,
+                msg_ptr,
+            ) != 1
+        {
+            return Err(DleqError::SelfVerificationFailed);
         }
 
         // Convert FFI proof to DleqProof
