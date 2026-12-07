@@ -138,16 +138,29 @@ fn test_vectors_generate_proof() {
 
         // Generate proof with standard generator
         match generate_dleq_proof(&secp, &scalar_a, &point_b, &auxrand_r, message.as_ref()) {
-            Ok(proof) => {
+            Ok((proof, c)) => {
                 let expected_proof = to_array_64(expected_proof_bytes);
-                if proof.as_bytes() == &expected_proof {
-                    println!("  PASSED: Proof matches expected value");
-                    passed += 1;
-                } else {
+                let point_a = PublicKey::from_secret_key(&secp, &scalar_a);
+                if proof.as_bytes() != &expected_proof {
                     println!("  FAILED: Proof mismatch");
                     println!("    Expected: {}", hex_encode(&expected_proof));
                     println!("    Got:      {}", hex_encode(proof.as_bytes()));
                     failed += 1;
+                } else if !verify_dleq_proof(
+                    &secp,
+                    &point_a,
+                    &point_b,
+                    &c,
+                    &proof,
+                    message.as_ref(),
+                )
+                .unwrap()
+                {
+                    println!("  FAILED: Proof does not verify against the returned C");
+                    failed += 1;
+                } else {
+                    println!("  PASSED: Proof matches expected value and verifies against C");
+                    passed += 1;
                 }
             }
             Err(e) => {

@@ -17,12 +17,13 @@ use secp256k1::{PublicKey, Secp256k1, SecretKey};
 /// # Arguments
 /// * `_secp` - maintain for compatibility; not used in native implementation
 /// * `a` - Secret key (scalar a)
-/// * `b` - Public key B (base point)
+/// * `b` - Public key B (base point, typically a scan key in silent payments)
 /// * `aux_rand` - 32 bytes of auxiliary randomness
 /// * `m` - Optional 32-byte message
 ///
 /// # Returns
-/// * `Ok(DleqProof)` - 64-byte proof (e || s)
+/// * `Ok((DleqProof, PublicKey))` - 64-byte proof (e || s) and C = a*B, as
+///   returned by `secp256k1_dleq_prove`
 /// * `Err(DleqError)` - If proof generation fails
 pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     _secp: &Secp256k1<C>,
@@ -30,7 +31,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     b: &PublicKey,
     aux_rand: &[u8; 32],
     m: Option<&[u8; 32]>,
-) -> Result<DleqProof, DleqError> {
+) -> Result<(DleqProof, PublicKey), DleqError> {
     unsafe {
         // Create a context for the native library
         let ctx = ffi::secp256k1_context_create(
@@ -48,7 +49,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 
         // Prepare proof structure
         let mut proof = ffi::secp256k1_dleq_proof { data: [0u8; 64] };
-        // C = a*B is returned by the C API but not exposed by this wrapper
+        // C = a*B, returned by the C API
         let mut ffi_pubkey_c = ffi::secp256k1_pubkey { data: [0u8; 64] };
 
         // Call native DLEQ proof generation
@@ -66,8 +67,10 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
             return Err(DleqError::InvalidNonce);
         }
 
+        let c = pubkey_from_ffi(ctx, &ffi_pubkey_c)?;
+
         // Convert FFI proof to DleqProof
-        Ok(DleqProof(proof.data))
+        Ok((DleqProof(proof.data), c))
     }
 }
 
@@ -78,8 +81,8 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 /// # Arguments
 /// * `_secp` - maintain for compatibility; not used in native implementation
 /// * `a` - Public key A = a*G
-/// * `b` - Public key B (base point)
-/// * `c` - Public key C = a*B
+/// * `b` - Public key B (base point, typically a scan key in silent payments)
+/// * `c` - Public key C = a*B (the ECDH share in silent payments)
 /// * `proof` - 64-byte DLEQ proof
 /// * `m` - Optional 32-byte message
 ///
@@ -151,6 +154,29 @@ unsafe fn pubkey_to_ffi(
     Ok(ffi_pubkey)
 }
 
+/// Convert an FFI public key back to a rust-secp256k1 PublicKey.
+///
+/// # Safety
+/// The ctx pointer must be valid and non-null.
+unsafe fn pubkey_from_ffi(
+    ctx: *const ffi::secp256k1_context,
+    ffi_pubkey: &ffi::secp256k1_pubkey,
+) -> Result<PublicKey, DleqError> {
+    let mut serialized = [0u8; 33];
+    let mut len = serialized.len();
+    let result = ffi::secp256k1_ec_pubkey_serialize(
+        ctx,
+        serialized.as_mut_ptr(),
+        &mut len,
+        ffi_pubkey,
+        ffi::SECP256K1_EC_COMPRESSED,
+    );
+    if result != 1 || len != serialized.len() {
+        return Err(DleqError::TweakFailed);
+    }
+    PublicKey::from_slice(&serialized).map_err(|_| DleqError::TweakFailed)
+}
+
 /// RAII guard for secp256k1_context to ensure cleanup.
 struct ContextGuard(*mut ffi::secp256k1_context);
 
@@ -176,12 +202,10 @@ mod tests {
         let b = PublicKey::from_secret_key(&secp, &secret);
         let aux_rand = [0u8; 32];
 
-        let proof = generate_dleq_proof(&secp, &secret, &b, &aux_rand, None)
+        let (proof, c) = generate_dleq_proof(&secp, &secret, &b, &aux_rand, None)
             .expect("proof generation should succeed");
 
         let a = PublicKey::from_secret_key(&secp, &secret);
-        let scalar: secp256k1::Scalar = secret.into();
-        let c = b.mul_tweak(&secp, &scalar).expect("tweak should succeed");
 
         let valid = verify_dleq_proof(&secp, &a, &b, &c, &proof, None)
             .expect("verification should succeed");
@@ -197,12 +221,10 @@ mod tests {
         let aux_rand = [1u8; 32];
         let message = [42u8; 32];
 
-        let proof = generate_dleq_proof(&secp, &secret, &b, &aux_rand, Some(&message))
+        let (proof, c) = generate_dleq_proof(&secp, &secret, &b, &aux_rand, Some(&message))
             .expect("proof generation should succeed");
 
         let a = PublicKey::from_secret_key(&secp, &secret);
-        let scalar: secp256k1::Scalar = secret.into();
-        let c = b.mul_tweak(&secp, &scalar).expect("tweak should succeed");
 
         let valid = verify_dleq_proof(&secp, &a, &b, &c, &proof, Some(&message))
             .expect("verification should succeed");
