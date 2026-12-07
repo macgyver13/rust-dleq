@@ -31,15 +31,12 @@
 //! let scan_key = PublicKey::from_secret_key(&secp,
 //!     &SecretKey::from_slice(&[2u8; 32]).unwrap());
 //!
-//! // Compute ECDH share
-//! let ecdh_share = scan_key.mul_tweak(&secp, &secret.into()).unwrap();
-//!
-//! // Generate DLEQ proof
+//! // Generate DLEQ proof, which also returns C = a*B
 //! let aux_rand = [3u8; 32];
-//! let proof = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
+//! let (proof, c) = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
 //!
 //! // Verify the proof
-//! assert!(verify_dleq_proof(&secp, &pubkey, &scan_key, &ecdh_share, &proof, None).unwrap());
+//! assert!(verify_dleq_proof(&secp, &pubkey, &scan_key, &c, &proof, None).unwrap());
 //! ```
 
 #![cfg_attr(not(feature = "std"), no_std)]

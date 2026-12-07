@@ -32,13 +32,15 @@ fn generator_point() -> PublicKey {
 ///
 /// * `secp` - Secp256k1 context with signing and verification capabilities
 /// * `a` - Secret scalar (private key)
-/// * `b` - Public key B (typically a scan key)
+/// * `b` - Public key B (base point, typically a scan key in silent payments)
 /// * `aux_rand` - 32 bytes of randomness for auxiliary randomization
 /// * `m` - Optional 32-byte message to include in the proof
 ///
 /// # Returns
 ///
-/// Returns a `DleqProof` containing a 64-byte proof: e (32 bytes) || s (32 bytes)
+/// Returns the `DleqProof`, a 64-byte proof: e (32 bytes) || s (32 bytes), and
+/// C = a*B, which is computed while proving so callers do not need to compute
+/// it separately.
 ///
 /// # Errors
 ///
@@ -59,7 +61,7 @@ fn generator_point() -> PublicKey {
 ///     &SecretKey::from_slice(&[2u8; 32]).unwrap());
 /// let aux_rand = [3u8; 32];
 ///
-/// let proof = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
+/// let (proof, c) = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
 /// assert_eq!(proof.as_bytes().len(), 64);
 /// ```
 pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
@@ -68,7 +70,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     b: &PublicKey,
     aux_rand: &[u8; 32],
     m: Option<&[u8; 32]>,
-) -> Result<DleqProof, DleqError> {
+) -> Result<(DleqProof, PublicKey), DleqError> {
     let g_point = generator_point();
 
     // Compute A = a*G and C = a*B
@@ -126,7 +128,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
         return Err(DleqError::SelfVerificationFailed);
     }
 
-    Ok(proof)
+    Ok((proof, c_point))
 }
 
 /// Verify a DLEQ proof per BIP-374.
@@ -137,8 +139,8 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 ///
 /// * `secp` - Secp256k1 context with verification and signing capabilities
 /// * `a` - Public key A = a*G
-/// * `b` - Public key B (typically a scan key)
-/// * `c` - Public key C = a*B (ECDH share)
+/// * `b` - Public key B (base point, typically a scan key in silent payments)
+/// * `c` - Public key C = a*B (the ECDH share in silent payments)
 /// * `proof` - DLEQ proof to verify
 /// * `m` - Optional 32-byte message
 ///
@@ -162,11 +164,10 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 /// let pubkey = PublicKey::from_secret_key(&secp, &secret);
 /// let scan_key = PublicKey::from_secret_key(&secp,
 ///     &SecretKey::from_slice(&[2u8; 32]).unwrap());
-/// let ecdh_share = scan_key.mul_tweak(&secp, &secret.into()).unwrap();
 /// let aux_rand = [3u8; 32];
 ///
-/// let proof = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
-/// assert!(verify_dleq_proof(&secp, &pubkey, &scan_key, &ecdh_share, &proof, None).unwrap());
+/// let (proof, c) = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
+/// assert!(verify_dleq_proof(&secp, &pubkey, &scan_key, &c, &proof, None).unwrap());
 /// ```
 pub fn verify_dleq_proof<C: secp256k1::Verification + secp256k1::Signing>(
     secp: &Secp256k1<C>,
@@ -288,12 +289,9 @@ mod tests {
         let b_priv = SecretKey::from_slice(&[2u8; 32]).unwrap();
         let b = PublicKey::from_secret_key(&secp, &b_priv);
 
-        // Compute shared secret C = a*B
-        let c = b.mul_tweak(&secp, &a.into()).unwrap();
-
-        // Generate proof
+        // Generate proof and C = a*B
         let rand_aux = [3u8; 32];
-        let proof = generate_dleq_proof(&secp, &a, &b, &rand_aux, None).unwrap();
+        let (proof, c) = generate_dleq_proof(&secp, &a, &b, &rand_aux, None).unwrap();
 
         // Verify proof
         assert_eq!(proof.as_bytes().len(), 64);
@@ -308,12 +306,11 @@ mod tests {
         let a_pub = PublicKey::from_secret_key(&secp, &a);
         let b_priv = SecretKey::from_slice(&[2u8; 32]).unwrap();
         let b = PublicKey::from_secret_key(&secp, &b_priv);
-        let c = b.mul_tweak(&secp, &a.into()).unwrap();
 
         let message = [0x42u8; 32];
         let rand_aux = [3u8; 32];
 
-        let proof = generate_dleq_proof(&secp, &a, &b, &rand_aux, Some(&message)).unwrap();
+        let (proof, c) = generate_dleq_proof(&secp, &a, &b, &rand_aux, Some(&message)).unwrap();
 
         // Verify with correct message
         assert!(verify_dleq_proof(&secp, &a_pub, &b, &c, &proof, Some(&message)).unwrap());
@@ -333,7 +330,7 @@ mod tests {
         let b = PublicKey::from_secret_key(&secp, &b_priv);
 
         let rand_aux = [3u8; 32];
-        let proof = generate_dleq_proof(&secp, &a, &b, &rand_aux, None).unwrap();
+        let (proof, _) = generate_dleq_proof(&secp, &a, &b, &rand_aux, None).unwrap();
 
         // Verify with wrong C point should fail
         let wrong_c_priv = SecretKey::from_slice(&[99u8; 32]).unwrap();
@@ -349,10 +346,9 @@ mod tests {
         let a_pub = PublicKey::from_secret_key(&secp, &a);
         let b_priv = SecretKey::from_slice(&[2u8; 32]).unwrap();
         let b = PublicKey::from_secret_key(&secp, &b_priv);
-        let c = b.mul_tweak(&secp, &a.into()).unwrap();
 
         let rand_aux = [3u8; 32];
-        let proof = generate_dleq_proof(&secp, &a, &b, &rand_aux, None).unwrap();
+        let (proof, c) = generate_dleq_proof(&secp, &a, &b, &rand_aux, None).unwrap();
 
         // Verify the proof verifies correctly
         assert!(verify_dleq_proof(&secp, &a_pub, &b, &c, &proof, None).unwrap());

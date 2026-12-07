@@ -69,15 +69,14 @@ let pubkey = PublicKey::from_secret_key(&secp, &secret);
 let scan_key = PublicKey::from_secret_key(&secp,
     &SecretKey::from_slice(&[0x02; 32])?);
 
-// Compute ECDH shared secret
-let ecdh_share = scan_key.mul_tweak(&secp, &secret.into())?;
-
-// Generate proof with 32 bytes of randomness
+// Generate proof with 32 bytes of randomness. It also returns
+// C = secret * scan_key, the point the proof is about, which is the ECDH
+// share in silent payments.
 let aux_rand = [0x03; 32];
-let proof = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None)?;
+let (proof, c) = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None)?;
 
 // Verify the proof
-let is_valid = verify_dleq_proof(&secp, &pubkey, &scan_key, &ecdh_share, &proof, None)?;
+let is_valid = verify_dleq_proof(&secp, &pubkey, &scan_key, &c, &proof, None)?;
 assert!(is_valid);
 ```
 
@@ -89,7 +88,7 @@ assert!(is_valid);
 
 **Functions:**
 
-- `generate_dleq_proof(secp, secret, point, aux_rand, msg)` - Generate proof
+- `generate_dleq_proof(secp, secret, point, aux_rand, msg)` - Generate proof, returns `(proof, C)` where C = secret * point
 - `verify_dleq_proof(secp, pubkey, point, result, proof, msg)` - Verify proof
 
 **Cargo Features:**
