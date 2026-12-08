@@ -2,9 +2,6 @@
 
 //! Standalone DLEQ implementation using rust-secp256k1 for EC operations.
 
-#[cfg(not(feature = "std"))]
-use alloc::vec::Vec;
-
 use bitcoin_hashes::{sha256, Hash, HashEngine};
 use secp256k1::constants::{CURVE_ORDER, GENERATOR_X};
 use secp256k1::{PublicKey, Scalar, Secp256k1, SecretKey};
@@ -84,15 +81,14 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     let t = xor_bytes(&a_bytes, &aux_hash);
 
     // Compute nonce: k = H_nonce(t || A || C || m) mod n
-    let mut nonce_data = Vec::with_capacity(32 + 33 + 33 + if msg.is_some() { 32 } else { 0 });
-    nonce_data.extend_from_slice(&t);
-    nonce_data.extend_from_slice(&a_point.serialize());
-    nonce_data.extend_from_slice(&c_point.serialize());
+    let mut engine = tagged_hash_engine(DLEQ_TAG_NONCE);
+    engine.input(&t);
+    engine.input(&a_point.serialize());
+    engine.input(&c_point.serialize());
     if let Some(msg) = msg {
-        nonce_data.extend_from_slice(msg);
+        engine.input(msg);
     }
-
-    let nonce_hash = tagged_hash(DLEQ_TAG_NONCE, &nonce_data);
+    let nonce_hash = sha256::Hash::from_engine(engine).to_byte_array();
     let k = scalar_from_hash(nonce_hash);
 
     // Check if k is zero by trying to convert to SecretKey
@@ -228,12 +224,18 @@ fn mul_secret(point: &PublicKey, scalar: &SecretKey) -> PublicKey {
     PublicKey::from_slice(&uncompressed).expect("valid point")
 }
 
-/// Computes a tagged hash as defined in BIP-340.
-fn tagged_hash(tag: &str, data: &[u8]) -> [u8; 32] {
+/// Returns a SHA256 engine primed with the BIP-340 tagged hash prefix for `tag`.
+fn tagged_hash_engine(tag: &str) -> sha256::HashEngine {
     let tag_hash = sha256::Hash::hash(tag.as_bytes());
     let mut engine = sha256::Hash::engine();
     engine.input(tag_hash.as_byte_array());
     engine.input(tag_hash.as_byte_array());
+    engine
+}
+
+/// Computes a tagged hash as defined in BIP-340.
+fn tagged_hash(tag: &str, data: &[u8]) -> [u8; 32] {
+    let mut engine = tagged_hash_engine(tag);
     engine.input(data);
     sha256::Hash::from_engine(engine).to_byte_array()
 }
@@ -259,19 +261,14 @@ fn dleq_challenge(
     r2: &PublicKey,
     m: Option<&[u8; 32]>,
 ) -> Scalar {
-    let mut data = Vec::with_capacity(6 * 33 + if m.is_some() { 32 } else { 0 });
-    data.extend_from_slice(&a.serialize());
-    data.extend_from_slice(&b.serialize());
-    data.extend_from_slice(&c.serialize());
-    data.extend_from_slice(&g.serialize());
-    data.extend_from_slice(&r1.serialize());
-    data.extend_from_slice(&r2.serialize());
-    if let Some(msg) = m {
-        data.extend_from_slice(msg);
+    let mut engine = tagged_hash_engine(DLEQ_TAG_CHALLENGE);
+    for point in [a, b, c, g, r1, r2] {
+        engine.input(&point.serialize());
     }
-
-    let hash = tagged_hash(DLEQ_TAG_CHALLENGE, &data);
-    scalar_from_hash(hash)
+    if let Some(msg) = m {
+        engine.input(msg);
+    }
+    scalar_from_hash(sha256::Hash::from_engine(engine).to_byte_array())
 }
 
 /// Interprets a hash as a big-endian integer reduced mod n.
