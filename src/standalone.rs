@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 
 use bitcoin_hashes::{sha256, Hash, HashEngine};
-use secp256k1::constants::GENERATOR_X;
+use secp256k1::constants::{CURVE_ORDER, GENERATOR_X};
 use secp256k1::{PublicKey, Scalar, Secp256k1, SecretKey};
 
 use crate::types::{DleqError, DleqProof};
@@ -93,7 +93,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     }
 
     let nonce_hash = tagged_hash(DLEQ_TAG_NONCE, &nonce_data);
-    let k = Scalar::from_be_bytes(nonce_hash).map_err(|_| DleqError::InvalidNonce)?;
+    let k = scalar_from_hash(nonce_hash);
 
     // Check if k is zero by trying to convert to SecretKey
     let k_key = SecretKey::from_slice(&k.to_be_bytes()).map_err(|_| DleqError::InvalidNonce)?;
@@ -271,7 +271,27 @@ fn dleq_challenge(
     }
 
     let hash = tagged_hash(DLEQ_TAG_CHALLENGE, &data);
-    Scalar::from_be_bytes(hash).expect("valid scalar from hash")
+    scalar_from_hash(hash)
+}
+
+/// Interprets a hash as a big-endian integer reduced mod n.
+///
+/// BIP-374 reduces the nonce hash mod n. It keeps the challenge hash unreduced,
+/// but libsecp256k1 reduces it through `scalar_set_b32`, and this follows
+/// libsecp256k1. `Scalar::from_be_bytes` rejects values >= n instead.
+fn scalar_from_hash(hash: [u8; 32]) -> Scalar {
+    if let Ok(scalar) = Scalar::from_be_bytes(hash) {
+        return scalar;
+    }
+    // n <= hash < 2^256 < 2n, so subtracting n once is enough.
+    let mut reduced = [0u8; 32];
+    let mut borrow = 0u16;
+    for i in (0..32).rev() {
+        let diff = 0x100 + u16::from(hash[i]) - u16::from(CURVE_ORDER[i]) - borrow;
+        reduced[i] = diff as u8;
+        borrow = u16::from(diff < 0x100);
+    }
+    Scalar::from_be_bytes(reduced).expect("reduced below n")
 }
 
 #[cfg(test)]
@@ -284,6 +304,21 @@ mod tests {
         let data = b"test data";
         let hash = tagged_hash(DLEQ_TAG_AUX, data);
         assert_eq!(hash.len(), 32);
+    }
+
+    #[test]
+    fn test_scalar_from_hash_reduces_mod_n() {
+        let below_n = [0x11u8; 32];
+        assert_eq!(scalar_from_hash(below_n).to_be_bytes(), below_n);
+        assert_eq!(scalar_from_hash(CURVE_ORDER), Scalar::ZERO);
+
+        // 2^256 - 1 - n
+        let mut expected = [0u8; 32];
+        expected[15..].copy_from_slice(&[
+            0x01, 0x45, 0x51, 0x23, 0x19, 0x50, 0xB7, 0x5F, 0xC4, 0x40, 0x2D, 0xA1, 0x73, 0x2F,
+            0xC9, 0xBE, 0xBE,
+        ]);
+        assert_eq!(scalar_from_hash([0xFFu8; 32]).to_be_bytes(), expected);
     }
 
     #[test]
