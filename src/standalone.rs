@@ -71,7 +71,6 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     let g_point = generator_point();
 
     // Compute A = a*G and C = a*B
-    let a_scalar: Scalar = (*seckey).into();
     let a_point = PublicKey::from_secret_key(secp, seckey);
     let c_point = mul_secret(pubkey_b, seckey);
 
@@ -102,10 +101,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     let e = dleq_challenge(&a_point, pubkey_b, &c_point, &g_point, &r1, &r2, msg);
 
     // Compute s = k + e*a (mod n)
-    let e_key = SecretKey::from_slice(&e.to_be_bytes()).map_err(|_| DleqError::InvalidChallenge)?;
-    let ea = e_key
-        .mul_tweak(&a_scalar)
-        .map_err(|_| DleqError::TweakFailed)?;
+    let ea = seckey.mul_tweak(&e).map_err(|_| DleqError::TweakFailed)?;
     let s_key = k_key
         .add_tweak(&ea.into())
         .map_err(|_| DleqError::TweakFailed)?;
