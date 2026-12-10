@@ -1,5 +1,6 @@
-use rust_dleq::{generate_dleq_proof, verify_dleq_proof, DleqProof};
+use rust_dleq::{generate_dleq_proof, verify_dleq_proof, DleqError, DleqProof};
 use secp256k1::{PublicKey, Secp256k1, SecretKey};
+use std::fmt::Write;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 
@@ -9,6 +10,15 @@ fn hex_decode(hex: &str) -> Vec<u8> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("Invalid hex"))
         .collect()
+}
+
+/// Helper function to encode bytes as a lowercase hex string
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(out, "{:02x}", byte).expect("writing to a String cannot fail");
+    }
+    out
 }
 
 /// Helper function to convert Vec<u8> to [u8; 32]
@@ -28,7 +38,7 @@ fn to_array_64(vec: Vec<u8>) -> [u8; 64] {
 #[test]
 fn test_vectors_generate_proof() {
     let secp = Secp256k1::new();
-    let file = File::open("tests/test_vectors_generate_proof.csv")
+    let file = File::open("vendor/secp256k1/src/modules/dleq/test_vectors_generate_proof.csv")
         .expect("Failed to open test vectors file");
     let reader = BufReader::new(file);
 
@@ -128,16 +138,29 @@ fn test_vectors_generate_proof() {
 
         // Generate proof with standard generator
         match generate_dleq_proof(&secp, &scalar_a, &point_b, &auxrand_r, message.as_ref()) {
-            Ok(proof) => {
+            Ok((proof, c)) => {
                 let expected_proof = to_array_64(expected_proof_bytes);
-                if proof.as_bytes() == &expected_proof {
-                    println!("  PASSED: Proof matches expected value");
-                    passed += 1;
-                } else {
+                let point_a = PublicKey::from_secret_key(&secp, &scalar_a);
+                if proof.as_bytes() != &expected_proof {
                     println!("  FAILED: Proof mismatch");
-                    println!("    Expected: {}", hex::encode(expected_proof));
-                    println!("    Got:      {}", hex::encode(proof.as_bytes()));
+                    println!("    Expected: {}", hex_encode(&expected_proof));
+                    println!("    Got:      {}", hex_encode(proof.as_bytes()));
                     failed += 1;
+                } else if !verify_dleq_proof(
+                    &secp,
+                    &point_a,
+                    &point_b,
+                    &c,
+                    &proof,
+                    message.as_ref(),
+                )
+                .unwrap()
+                {
+                    println!("  FAILED: Proof does not verify against the returned C");
+                    failed += 1;
+                } else {
+                    println!("  PASSED: Proof matches expected value and verifies against C");
+                    passed += 1;
                 }
             }
             Err(e) => {
@@ -159,7 +182,7 @@ fn test_vectors_generate_proof() {
 #[test]
 fn test_vectors_verify_proof() {
     let secp = Secp256k1::new();
-    let file = File::open("tests/test_vectors_verify_proof.csv")
+    let file = File::open("vendor/secp256k1/src/modules/dleq/test_vectors_verify_proof.csv")
         .expect("Failed to open test vectors file");
     let reader = BufReader::new(file);
 
@@ -287,6 +310,12 @@ fn test_vectors_verify_proof() {
                     println!("  FAILED: Expected {}, got {}", expected_success, is_valid);
                     failed += 1;
                 }
+            }
+            // The standalone backend rejects an out of range e or s with
+            // InvalidProof rather than Ok(false); either way the proof is rejected.
+            Err(e @ DleqError::InvalidProof) if !expected_success => {
+                println!("  PASSED: Rejected with error ({})", e);
+                passed += 1;
             }
             Err(e) => {
                 println!("  FAILED: Verification error: {}", e);

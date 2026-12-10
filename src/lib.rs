@@ -13,7 +13,7 @@
 //! This crate provides two implementations:
 //!
 //! - **`standalone`** (default): Pure Rust implementation using rust-secp256k1 for EC operations
-//! - **`native`**: Uses libsecp256k1 from PR #1651 (requires git submodule)
+//! - **`native`**: Uses libsecp256k1 from PR #1802 (requires git submodule)
 //!
 //! ## Example
 //!
@@ -31,15 +31,12 @@
 //! let scan_key = PublicKey::from_secret_key(&secp,
 //!     &SecretKey::from_slice(&[2u8; 32]).unwrap());
 //!
-//! // Compute ECDH share
-//! let ecdh_share = scan_key.mul_tweak(&secp, &secret.into()).unwrap();
-//!
-//! // Generate DLEQ proof
+//! // Generate DLEQ proof, which also returns C = a*B
 //! let aux_rand = [3u8; 32];
-//! let proof = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
+//! let (proof, c) = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
 //!
 //! // Verify the proof
-//! assert!(verify_dleq_proof(&secp, &pubkey, &scan_key, &ecdh_share, &proof, None).unwrap());
+//! assert!(verify_dleq_proof(&secp, &pubkey, &scan_key, &c, &proof, None).unwrap());
 //! ```
 
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -49,6 +46,19 @@ extern crate alloc;
 
 #[cfg(feature = "std")]
 extern crate std;
+
+/// Re-export of the `secp256k1` crate this library was built against.
+///
+/// `secp256k1` types appear in this crate's public API, so a consumer passing in
+/// its own `PublicKey` or `SecretKey` must be on the same version. Importing them
+/// through this re-export guarantees that:
+///
+/// ```
+/// use rust_dleq::secp256k1::{PublicKey, SecretKey};
+/// ```
+///
+/// A version mismatch is a hard compile error, not a warning.
+pub use secp256k1;
 
 // Shared types (always available)
 mod types;
