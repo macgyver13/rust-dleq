@@ -136,12 +136,14 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 ///
 /// # Returns
 ///
-/// Returns `Ok(true)` if the proof is valid, `Ok(false)` if invalid.
+/// Returns `Ok(true)` if the proof is valid, `Ok(false)` if invalid, including
+/// when e or s is out of range or R1 or R2 is the point at infinity. This
+/// matches `secp256k1_dleq_verify` in the native backend.
 ///
 /// # Errors
 ///
-/// Returns `DleqError` if verification fails due to malformed proof or
-/// failed elliptic curve operations.
+/// Never returns an error. The `Result` keeps the signature identical to the
+/// native backend, which can fail to create a context.
 ///
 /// # Example
 ///
@@ -167,44 +169,53 @@ pub fn verify_dleq_proof<C: secp256k1::Verification + secp256k1::Signing>(
     pubkey_c: &PublicKey,
     msg: Option<&[u8; 32]>,
 ) -> Result<bool, DleqError> {
+    // Every rejection returns Ok(false), as secp256k1_dleq_verify returns 0,
+    // so callers can swap backends without changing how they handle untrusted
+    // proofs.
+    Ok(verify_proof(secp, proof, pubkey_a, pubkey_b, pubkey_c, msg).unwrap_or(false))
+}
+
+/// Verifies a DLEQ proof, returning `None` where any step rejects it.
+///
+/// A zero e or s is rejected because it cannot be used as a tweak here. The C
+/// code would compute with it, but an honest proof has e = 0 or s = 0 only with
+/// negligible probability.
+fn verify_proof<C: secp256k1::Verification + secp256k1::Signing>(
+    secp: &Secp256k1<C>,
+    proof: &DleqProof,
+    pubkey_a: &PublicKey,
+    pubkey_b: &PublicKey,
+    pubkey_c: &PublicKey,
+    msg: Option<&[u8; 32]>,
+) -> Option<bool> {
     // Parse proof: e || s
     let mut e_bytes = [0u8; 32];
     let mut s_bytes = [0u8; 32];
     e_bytes.copy_from_slice(&proof.0[0..32]);
     s_bytes.copy_from_slice(&proof.0[32..64]);
 
-    let e = Scalar::from_be_bytes(e_bytes).map_err(|_| DleqError::InvalidProof)?;
-    let s = Scalar::from_be_bytes(s_bytes).map_err(|_| DleqError::InvalidProof)?;
+    let e = Scalar::from_be_bytes(e_bytes).ok()?;
+    let s = Scalar::from_be_bytes(s_bytes).ok()?;
 
     let g_point = generator_point();
 
     // Compute R1 = s*G - e*A
-    let s_key = SecretKey::from_slice(&s.to_be_bytes()).map_err(|_| DleqError::TweakFailed)?;
+    let s_key = SecretKey::from_slice(&s.to_be_bytes()).ok()?;
     let s_g = PublicKey::from_secret_key(secp, &s_key);
-    let e_a = pubkey_a
-        .mul_tweak(secp, &e)
-        .map_err(|_| DleqError::TweakFailed)?;
+    let e_a = pubkey_a.mul_tweak(secp, &e).ok()?;
 
-    let r1 = s_g
-        .combine(&e_a.negate(secp))
-        .map_err(|_| DleqError::PointCombineFailed)?;
+    let r1 = s_g.combine(&e_a.negate(secp)).ok()?;
 
     // Compute R2 = s*B - e*C
-    let s_b = pubkey_b
-        .mul_tweak(secp, &s)
-        .map_err(|_| DleqError::TweakFailed)?;
-    let e_c = pubkey_c
-        .mul_tweak(secp, &e)
-        .map_err(|_| DleqError::TweakFailed)?;
+    let s_b = pubkey_b.mul_tweak(secp, &s).ok()?;
+    let e_c = pubkey_c.mul_tweak(secp, &e).ok()?;
 
-    let r2 = s_b
-        .combine(&e_c.negate(secp))
-        .map_err(|_| DleqError::PointCombineFailed)?;
+    let r2 = s_b.combine(&e_c.negate(secp)).ok()?;
 
     // Verify challenge
     let e_prime = dleq_challenge(pubkey_a, pubkey_b, pubkey_c, &g_point, &r1, &r2, msg);
 
-    Ok(e == e_prime)
+    Some(e == e_prime)
 }
 
 /// Computes `scalar * point` in constant time.
@@ -381,6 +392,50 @@ mod tests {
         let wrong_c_priv = SecretKey::from_slice(&[99u8; 32]).unwrap();
         let wrong_c = PublicKey::from_secret_key(&secp, &wrong_c_priv);
         assert!(!verify_dleq_proof(&secp, &proof, &a_pub, &b, &wrong_c, None).unwrap());
+    }
+
+    #[test]
+    fn test_dleq_proof_malformed_returns_false() {
+        let secp = Secp256k1::new();
+
+        let a = SecretKey::from_slice(&[1u8; 32]).unwrap();
+        let a_pub = PublicKey::from_secret_key(&secp, &a);
+        let b_priv = SecretKey::from_slice(&[2u8; 32]).unwrap();
+        let b = PublicKey::from_secret_key(&secp, &b_priv);
+
+        let rand_aux = [3u8; 32];
+        let (proof, c) = generate_dleq_proof(&secp, &a, &b, &rand_aux, None).unwrap();
+
+        // e = 0 and s = 0, as in the native backend's test_ffi_invalid_proof
+        let zero = DleqProof([0u8; 64]);
+        assert_eq!(
+            verify_dleq_proof(&secp, &zero, &a_pub, &b, &c, None),
+            Ok(false)
+        );
+
+        // e = n, then s = n (out of range)
+        let n = secp256k1::constants::CURVE_ORDER;
+        let mut e_is_n = proof.0;
+        e_is_n[0..32].copy_from_slice(&n);
+        assert_eq!(
+            verify_dleq_proof(&secp, &DleqProof(e_is_n), &a_pub, &b, &c, None),
+            Ok(false)
+        );
+        let mut s_is_n = proof.0;
+        s_is_n[32..64].copy_from_slice(&n);
+        assert_eq!(
+            verify_dleq_proof(&secp, &DleqProof(s_is_n), &a_pub, &b, &c, None),
+            Ok(false)
+        );
+
+        // e = 1, s = a makes R1 = a*G - A and R2 = a*B - C both infinity
+        let mut r_infinity = [0u8; 64];
+        r_infinity[31] = 1;
+        r_infinity[32..64].copy_from_slice(&a.secret_bytes());
+        assert_eq!(
+            verify_dleq_proof(&secp, &DleqProof(r_infinity), &a_pub, &b, &c, None),
+            Ok(false)
+        );
     }
 
     #[test]
