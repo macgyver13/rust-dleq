@@ -31,7 +31,7 @@ std = ["bitcoin_hashes/std", "secp256k1?/std"]
 standalone = ["secp256k1", "std"]
 
 # Native implementation (direct FFI to libsecp256k1 from PR #1802)
-# Note: This feature requires the secp256k1 git submodule
+# Note: builds secp256k1 from SECP256K1_SRC, the secp256k1/ submodule, or vendor/secp256k1 (see build.rs)
 native = ["cc", "secp256k1", "std"]
 
 # Serde support

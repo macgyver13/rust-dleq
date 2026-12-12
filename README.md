@@ -11,7 +11,7 @@ This library implements [BIP-374](https://github.com/bitcoin/bips/blob/master/bi
 ## Features
 
 - **`standalone`** (default): Pure Rust implementation using rust-secp256k1 for EC operations
-- **`native`**: Direct FFI to libsecp256k1 (requires secp256k1 git submodule)
+- **`native`**: Direct FFI to libsecp256k1 (builds the vendored secp256k1 sources by default)
 - BIP-374 v0.2.0  compliant with test vectors
 - Type-safe`DleqProof` wrapper
 - Optional serde support
@@ -31,10 +31,10 @@ For native implementation (using libsecp256k1 directly):
 rust-dleq = { version = "0.1", default-features = false, features = ["native"] }
 ```
 
-**Note:** The `native` feature requires secp256k1 source files. The build script checks:
-1. `vendor/secp256k1/` (vendored copy, included in repo)
+**Note:** The `native` feature requires secp256k1 source files. The build script checks, in order:
+1. Custom path via `SECP256K1_SRC` environment variable
 2. `secp256k1/` (git submodule: `git clone --branch dleq-module-standalone https://github.com/macgyver13/secp256k1.git secp256k1`)
-3. Custom path via `SECP256K1_SRC` environment variable
+3. `vendor/secp256k1/` (vendored copy, included in repo)
 
 ## Quick Start with Just
 
@@ -111,7 +111,7 @@ cargo test --features standalone
 cargo test --no-default-features --features native
 ```
 
-Test vectors from BIP-374 are in `tests/test_vectors_*.csv`.
+Test vectors from BIP-374 are read from `vendor/secp256k1/src/modules/dleq/test_vectors_*.csv`.
 
 ## Updating Vendored secp256k1 Files
 
