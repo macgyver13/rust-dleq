@@ -2,11 +2,8 @@
 
 //! Standalone DLEQ implementation using rust-secp256k1 for EC operations.
 
-#[cfg(not(feature = "std"))]
-use alloc::vec::Vec;
-
 use bitcoin_hashes::{sha256, Hash, HashEngine};
-use secp256k1::constants::GENERATOR_X;
+use secp256k1::constants::{CURVE_ORDER, GENERATOR_X};
 use secp256k1::{PublicKey, Scalar, Secp256k1, SecretKey};
 
 use crate::types::{DleqError, DleqProof};
@@ -74,50 +71,49 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     let g_point = generator_point();
 
     // Compute A = a*G and C = a*B
-    let a_scalar: Scalar = (*seckey).into();
     let a_point = PublicKey::from_secret_key(secp, seckey);
-    let c_point = pubkey_b
-        .mul_tweak(secp, &a_scalar)
-        .map_err(|_| DleqError::TweakFailed)?;
+    let c_point = mul_secret(pubkey_b, seckey);
 
     // Compute t = a XOR H_aux(r)
     let aux_hash = tagged_hash(DLEQ_TAG_AUX, aux_rand);
-    let a_bytes = seckey.secret_bytes();
-    let t = xor_bytes(&a_bytes, &aux_hash);
+    let mut a_bytes = seckey.secret_bytes();
+    let mut t = xor_bytes(&a_bytes, &aux_hash);
 
     // Compute nonce: k = H_nonce(t || A || C || m) mod n
-    let mut nonce_data = Vec::with_capacity(32 + 33 + 33 + if msg.is_some() { 32 } else { 0 });
-    nonce_data.extend_from_slice(&t);
-    nonce_data.extend_from_slice(&a_point.serialize());
-    nonce_data.extend_from_slice(&c_point.serialize());
+    let mut engine = tagged_hash_engine(DLEQ_TAG_NONCE);
+    engine.input(&t);
+    engine.input(&a_point.serialize());
+    engine.input(&c_point.serialize());
     if let Some(msg) = msg {
-        nonce_data.extend_from_slice(msg);
+        engine.input(msg);
     }
-
-    let nonce_hash = tagged_hash(DLEQ_TAG_NONCE, &nonce_data);
-    let k = Scalar::from_be_bytes(nonce_hash).map_err(|_| DleqError::InvalidNonce)?;
-
-    // Check if k is zero by trying to convert to SecretKey
-    let k_key = SecretKey::from_slice(&k.to_be_bytes()).map_err(|_| DleqError::InvalidNonce)?;
+    let mut nonce_hash = sha256::Hash::from_engine(engine).to_byte_array();
+    let mut k_bytes = reduce_mod_n(&nonce_hash);
+    // SecretKey::from_slice checks k in constant time and rejects k = 0.
+    let k_key = SecretKey::from_slice(&k_bytes);
+    wipe(&mut a_bytes);
+    wipe(&mut t);
+    wipe(&mut nonce_hash);
+    wipe(&mut k_bytes);
+    let mut k_key = k_key.map_err(|_| DleqError::InvalidNonce)?;
 
     // Compute R1 = k*G and R2 = k*B
     let r1 = PublicKey::from_secret_key(secp, &k_key);
-    let r2 = pubkey_b
-        .mul_tweak(secp, &k)
-        .map_err(|_| DleqError::TweakFailed)?;
+    let r2 = mul_secret(pubkey_b, &k_key);
 
     // Compute challenge e = H_challenge(A, B, C, G, R1, R2, m)
     let e = dleq_challenge(&a_point, pubkey_b, &c_point, &g_point, &r1, &r2, msg);
 
-    // Compute s = k + e*a (mod n)
-    let e_key = SecretKey::from_slice(&e.to_be_bytes()).map_err(|_| DleqError::InvalidChallenge)?;
-    let ea = e_key
-        .mul_tweak(&a_scalar)
-        .map_err(|_| DleqError::TweakFailed)?;
-    let s_key = k_key
-        .add_tweak(&ea.into())
-        .map_err(|_| DleqError::TweakFailed)?;
-    let s = Scalar::from(s_key);
+    // Compute s = k + e*a (mod n), clearing k and e*a on every path out.
+    let s_key = seckey.mul_tweak(&e).and_then(|mut ea| {
+        let mut ea_scalar = Scalar::from(ea);
+        ea.non_secure_erase();
+        let s_key = k_key.add_tweak(&ea_scalar);
+        ea_scalar.non_secure_erase();
+        s_key
+    });
+    k_key.non_secure_erase();
+    let s = Scalar::from(s_key.map_err(|_| DleqError::TweakFailed)?);
 
     // Construct proof: e || s
     let mut proof_bytes = [0u8; 64];
@@ -148,12 +144,14 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 ///
 /// # Returns
 ///
-/// Returns `Ok(true)` if the proof is valid, `Ok(false)` if invalid.
+/// Returns `Ok(true)` if the proof is valid, `Ok(false)` if invalid, including
+/// when e or s is out of range or R1 or R2 is the point at infinity. This
+/// matches `secp256k1_dleq_verify` in the native backend.
 ///
 /// # Errors
 ///
-/// Returns `DleqError` if verification fails due to malformed proof or
-/// failed elliptic curve operations.
+/// Never returns an error. The `Result` keeps the signature identical to the
+/// native backend, which can fail to create a context.
 ///
 /// # Example
 ///
@@ -179,52 +177,87 @@ pub fn verify_dleq_proof<C: secp256k1::Verification + secp256k1::Signing>(
     pubkey_c: &PublicKey,
     msg: Option<&[u8; 32]>,
 ) -> Result<bool, DleqError> {
+    // Every rejection returns Ok(false), as secp256k1_dleq_verify returns 0,
+    // so callers can swap backends without changing how they handle untrusted
+    // proofs.
+    Ok(verify_proof(secp, proof, pubkey_a, pubkey_b, pubkey_c, msg).unwrap_or(false))
+}
+
+/// Verifies a DLEQ proof, returning `None` where any step rejects it.
+///
+/// A zero e or s is rejected because it cannot be used as a tweak here. The C
+/// code would compute with it, but an honest proof has e = 0 or s = 0 only with
+/// negligible probability.
+fn verify_proof<C: secp256k1::Verification + secp256k1::Signing>(
+    secp: &Secp256k1<C>,
+    proof: &DleqProof,
+    pubkey_a: &PublicKey,
+    pubkey_b: &PublicKey,
+    pubkey_c: &PublicKey,
+    msg: Option<&[u8; 32]>,
+) -> Option<bool> {
     // Parse proof: e || s
     let mut e_bytes = [0u8; 32];
     let mut s_bytes = [0u8; 32];
     e_bytes.copy_from_slice(&proof.0[0..32]);
     s_bytes.copy_from_slice(&proof.0[32..64]);
 
-    let e = Scalar::from_be_bytes(e_bytes).map_err(|_| DleqError::InvalidProof)?;
-    let s = Scalar::from_be_bytes(s_bytes).map_err(|_| DleqError::InvalidProof)?;
+    let e = Scalar::from_be_bytes(e_bytes).ok()?;
+    let s = Scalar::from_be_bytes(s_bytes).ok()?;
 
     let g_point = generator_point();
 
     // Compute R1 = s*G - e*A
-    let s_key = SecretKey::from_slice(&s.to_be_bytes()).map_err(|_| DleqError::TweakFailed)?;
+    let s_key = SecretKey::from_slice(&s.to_be_bytes()).ok()?;
     let s_g = PublicKey::from_secret_key(secp, &s_key);
-    let e_a = pubkey_a
-        .mul_tweak(secp, &e)
-        .map_err(|_| DleqError::TweakFailed)?;
+    let e_a = pubkey_a.mul_tweak(secp, &e).ok()?;
 
-    let r1 = s_g
-        .combine(&e_a.negate(secp))
-        .map_err(|_| DleqError::PointCombineFailed)?;
+    let r1 = s_g.combine(&e_a.negate(secp)).ok()?;
 
     // Compute R2 = s*B - e*C
-    let s_b = pubkey_b
-        .mul_tweak(secp, &s)
-        .map_err(|_| DleqError::TweakFailed)?;
-    let e_c = pubkey_c
-        .mul_tweak(secp, &e)
-        .map_err(|_| DleqError::TweakFailed)?;
+    let s_b = pubkey_b.mul_tweak(secp, &s).ok()?;
+    let e_c = pubkey_c.mul_tweak(secp, &e).ok()?;
 
-    let r2 = s_b
-        .combine(&e_c.negate(secp))
-        .map_err(|_| DleqError::PointCombineFailed)?;
+    let r2 = s_b.combine(&e_c.negate(secp)).ok()?;
 
     // Verify challenge
     let e_prime = dleq_challenge(pubkey_a, pubkey_b, pubkey_c, &g_point, &r1, &r2, msg);
 
-    Ok(e == e_prime)
+    Some(e == e_prime)
 }
 
-/// Computes a tagged hash as defined in BIP-340.
-fn tagged_hash(tag: &str, data: &[u8]) -> [u8; 32] {
+/// Computes `scalar * point` in constant time.
+///
+/// `PublicKey::mul_tweak` runs libsecp256k1's variable-time `ecmult` and must not
+/// see a secret scalar. ECDH goes through `ecmult_const` instead.
+fn mul_secret(point: &PublicKey, scalar: &SecretKey) -> PublicKey {
+    let xy = secp256k1::ecdh::shared_secret_point(point, scalar);
+    let mut uncompressed = [0u8; 65];
+    uncompressed[0] = 0x04;
+    uncompressed[1..].copy_from_slice(&xy);
+    // A nonzero scalar times a valid point is never infinity on a prime order group.
+    PublicKey::from_slice(&uncompressed).expect("valid point")
+}
+
+/// Zeroes secret bytes in place with the volatile write that `SecretKey` and
+/// `Scalar` use in `non_secure_erase`, so the compiler cannot drop the clear as
+/// a dead store. Copies the compiler made elsewhere are not reached.
+fn wipe(bytes: &mut [u8; 32]) {
+    secp256k1::ffi::non_secure_erase_impl(bytes, [0u8; 32]);
+}
+
+/// Returns a SHA256 engine primed with the BIP-340 tagged hash prefix for `tag`.
+fn tagged_hash_engine(tag: &str) -> sha256::HashEngine {
     let tag_hash = sha256::Hash::hash(tag.as_bytes());
     let mut engine = sha256::Hash::engine();
     engine.input(tag_hash.as_byte_array());
     engine.input(tag_hash.as_byte_array());
+    engine
+}
+
+/// Computes a tagged hash as defined in BIP-340.
+fn tagged_hash(tag: &str, data: &[u8]) -> [u8; 32] {
+    let mut engine = tagged_hash_engine(tag);
     engine.input(data);
     sha256::Hash::from_engine(engine).to_byte_array()
 }
@@ -250,19 +283,47 @@ fn dleq_challenge(
     r2: &PublicKey,
     m: Option<&[u8; 32]>,
 ) -> Scalar {
-    let mut data = Vec::with_capacity(6 * 33 + if m.is_some() { 32 } else { 0 });
-    data.extend_from_slice(&a.serialize());
-    data.extend_from_slice(&b.serialize());
-    data.extend_from_slice(&c.serialize());
-    data.extend_from_slice(&g.serialize());
-    data.extend_from_slice(&r1.serialize());
-    data.extend_from_slice(&r2.serialize());
-    if let Some(msg) = m {
-        data.extend_from_slice(msg);
+    let mut engine = tagged_hash_engine(DLEQ_TAG_CHALLENGE);
+    for point in [a, b, c, g, r1, r2] {
+        engine.input(&point.serialize());
     }
+    if let Some(msg) = m {
+        engine.input(msg);
+    }
+    scalar_from_hash(sha256::Hash::from_engine(engine).to_byte_array())
+}
 
-    let hash = tagged_hash(DLEQ_TAG_CHALLENGE, &data);
-    Scalar::from_be_bytes(hash).expect("valid scalar from hash")
+/// Interprets a hash as a big-endian integer reduced mod n.
+///
+/// BIP-374 reduces the nonce hash mod n. It keeps the challenge hash unreduced,
+/// but libsecp256k1 reduces it through `scalar_set_b32`, and this follows
+/// libsecp256k1. `Scalar::from_be_bytes` rejects values >= n instead.
+fn scalar_from_hash(hash: [u8; 32]) -> Scalar {
+    Scalar::from_be_bytes(reduce_mod_n(&hash)).expect("reduced below n")
+}
+
+/// Reduces a big-endian 256-bit value mod n in constant time, so it is safe on
+/// the secret nonce hash. `Scalar::from_be_bytes` compares byte by byte with an
+/// early exit, so it must only see public values.
+fn reduce_mod_n(hash: &[u8; 32]) -> [u8; 32] {
+    // hash < 2^256 < 2n, so subtracting n at most once is enough.
+    let mut reduced = [0u8; 32];
+    let mut borrow = 0u16;
+    for i in (0..32).rev() {
+        let diff = 0x100 + u16::from(hash[i]) - u16::from(CURVE_ORDER[i]) - borrow;
+        reduced[i] = diff as u8;
+        borrow = 1 - (diff >> 8);
+    }
+    // A final borrow means hash < n, so keep hash. Select with a mask instead
+    // of a branch; black_box hides the mask's value so the compiler is less
+    // likely to turn the select back into a branch.
+    let keep_hash = core::hint::black_box(0u8.wrapping_sub(borrow as u8));
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = (hash[i] & keep_hash) | (reduced[i] & !keep_hash);
+    }
+    wipe(&mut reduced);
+    out
 }
 
 #[cfg(test)]
@@ -275,6 +336,22 @@ mod tests {
         let data = b"test data";
         let hash = tagged_hash(DLEQ_TAG_AUX, data);
         assert_eq!(hash.len(), 32);
+    }
+
+    #[test]
+    fn test_scalar_from_hash_reduces_mod_n() {
+        let below_n = [0x11u8; 32];
+        assert_eq!(scalar_from_hash(below_n).to_be_bytes(), below_n);
+        assert_eq!(scalar_from_hash(CURVE_ORDER), Scalar::ZERO);
+        assert_eq!(scalar_from_hash(Scalar::MAX.to_be_bytes()), Scalar::MAX);
+
+        // 2^256 - 1 - n
+        let mut expected = [0u8; 32];
+        expected[15..].copy_from_slice(&[
+            0x01, 0x45, 0x51, 0x23, 0x19, 0x50, 0xB7, 0x5F, 0xC4, 0x40, 0x2D, 0xA1, 0x73, 0x2F,
+            0xC9, 0xBE, 0xBE,
+        ]);
+        assert_eq!(scalar_from_hash([0xFFu8; 32]).to_be_bytes(), expected);
     }
 
     #[test]
@@ -344,6 +421,50 @@ mod tests {
         let wrong_c_priv = SecretKey::from_slice(&[99u8; 32]).unwrap();
         let wrong_c = PublicKey::from_secret_key(&secp, &wrong_c_priv);
         assert!(!verify_dleq_proof(&secp, &proof, &a_pub, &b, &wrong_c, None).unwrap());
+    }
+
+    #[test]
+    fn test_dleq_proof_malformed_returns_false() {
+        let secp = Secp256k1::new();
+
+        let a = SecretKey::from_slice(&[1u8; 32]).unwrap();
+        let a_pub = PublicKey::from_secret_key(&secp, &a);
+        let b_priv = SecretKey::from_slice(&[2u8; 32]).unwrap();
+        let b = PublicKey::from_secret_key(&secp, &b_priv);
+
+        let rand_aux = [3u8; 32];
+        let (proof, c) = generate_dleq_proof(&secp, &a, &b, &rand_aux, None).unwrap();
+
+        // e = 0 and s = 0, as in the native backend's test_ffi_invalid_proof
+        let zero = DleqProof([0u8; 64]);
+        assert_eq!(
+            verify_dleq_proof(&secp, &zero, &a_pub, &b, &c, None),
+            Ok(false)
+        );
+
+        // e = n, then s = n (out of range)
+        let n = secp256k1::constants::CURVE_ORDER;
+        let mut e_is_n = proof.0;
+        e_is_n[0..32].copy_from_slice(&n);
+        assert_eq!(
+            verify_dleq_proof(&secp, &DleqProof(e_is_n), &a_pub, &b, &c, None),
+            Ok(false)
+        );
+        let mut s_is_n = proof.0;
+        s_is_n[32..64].copy_from_slice(&n);
+        assert_eq!(
+            verify_dleq_proof(&secp, &DleqProof(s_is_n), &a_pub, &b, &c, None),
+            Ok(false)
+        );
+
+        // e = 1, s = a makes R1 = a*G - A and R2 = a*B - C both infinity
+        let mut r_infinity = [0u8; 64];
+        r_infinity[31] = 1;
+        r_infinity[32..64].copy_from_slice(&a.secret_bytes());
+        assert_eq!(
+            verify_dleq_proof(&secp, &DleqProof(r_infinity), &a_pub, &b, &c, None),
+            Ok(false)
+        );
     }
 
     #[test]

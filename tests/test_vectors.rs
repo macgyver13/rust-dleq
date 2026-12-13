@@ -1,4 +1,4 @@
-use rust_dleq::{generate_dleq_proof, verify_dleq_proof, DleqError, DleqProof};
+use rust_dleq::{generate_dleq_proof, verify_dleq_proof, DleqProof};
 use secp256k1::{PublicKey, Secp256k1, SecretKey};
 use std::fmt::Write;
 use std::fs::File;
@@ -310,12 +310,6 @@ fn test_vectors_verify_proof() {
                     println!("  FAILED: Expected {}, got {}", expected_success, is_valid);
                     failed += 1;
                 }
-            }
-            // The standalone backend rejects an out of range e or s with
-            // InvalidProof rather than Ok(false); either way the proof is rejected.
-            Err(e @ DleqError::InvalidProof) if !expected_success => {
-                println!("  PASSED: Rejected with error ({})", e);
-                passed += 1;
             }
             Err(e) => {
                 println!("  FAILED: Verification error: {}", e);
