@@ -88,15 +88,12 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
         engine.input(msg);
     }
     let mut nonce_hash = sha256::Hash::from_engine(engine).to_byte_array();
-    let mut k = scalar_from_hash(nonce_hash);
+    let mut k_bytes = reduce_mod_n(&nonce_hash);
+    // SecretKey::from_slice checks k in constant time and rejects k = 0.
+    let k_key = SecretKey::from_slice(&k_bytes);
     wipe(&mut a_bytes);
     wipe(&mut t);
     wipe(&mut nonce_hash);
-
-    // Check if k is zero by trying to convert to SecretKey
-    let mut k_bytes = k.to_be_bytes();
-    k.non_secure_erase();
-    let k_key = SecretKey::from_slice(&k_bytes);
     wipe(&mut k_bytes);
     let mut k_key = k_key.map_err(|_| DleqError::InvalidNonce)?;
 
@@ -302,18 +299,31 @@ fn dleq_challenge(
 /// but libsecp256k1 reduces it through `scalar_set_b32`, and this follows
 /// libsecp256k1. `Scalar::from_be_bytes` rejects values >= n instead.
 fn scalar_from_hash(hash: [u8; 32]) -> Scalar {
-    if let Ok(scalar) = Scalar::from_be_bytes(hash) {
-        return scalar;
-    }
-    // n <= hash < 2^256 < 2n, so subtracting n once is enough.
+    Scalar::from_be_bytes(reduce_mod_n(&hash)).expect("reduced below n")
+}
+
+/// Reduces a big-endian 256-bit value mod n in constant time, so it is safe on
+/// the secret nonce hash. `Scalar::from_be_bytes` compares byte by byte with an
+/// early exit, so it must only see public values.
+fn reduce_mod_n(hash: &[u8; 32]) -> [u8; 32] {
+    // hash < 2^256 < 2n, so subtracting n at most once is enough.
     let mut reduced = [0u8; 32];
     let mut borrow = 0u16;
     for i in (0..32).rev() {
         let diff = 0x100 + u16::from(hash[i]) - u16::from(CURVE_ORDER[i]) - borrow;
         reduced[i] = diff as u8;
-        borrow = u16::from(diff < 0x100);
+        borrow = 1 - (diff >> 8);
     }
-    Scalar::from_be_bytes(reduced).expect("reduced below n")
+    // A final borrow means hash < n, so keep hash. Select with a mask instead
+    // of a branch; black_box hides the mask's value so the compiler is less
+    // likely to turn the select back into a branch.
+    let keep_hash = core::hint::black_box(0u8.wrapping_sub(borrow as u8));
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = (hash[i] & keep_hash) | (reduced[i] & !keep_hash);
+    }
+    wipe(&mut reduced);
+    out
 }
 
 #[cfg(test)]
@@ -333,6 +343,7 @@ mod tests {
         let below_n = [0x11u8; 32];
         assert_eq!(scalar_from_hash(below_n).to_be_bytes(), below_n);
         assert_eq!(scalar_from_hash(CURVE_ORDER), Scalar::ZERO);
+        assert_eq!(scalar_from_hash(Scalar::MAX.to_be_bytes()), Scalar::MAX);
 
         // 2^256 - 1 - n
         let mut expected = [0u8; 32];
