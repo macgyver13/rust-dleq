@@ -41,6 +41,10 @@ extern "C" {
     // Context management
     pub fn secp256k1_context_create(flags: c_uint) -> *mut secp256k1_context;
     pub fn secp256k1_context_destroy(ctx: *mut secp256k1_context);
+    pub fn secp256k1_context_randomize(
+        ctx: *mut secp256k1_context,
+        seed32: *const c_uchar,
+    ) -> c_int;
 
     // Public key operations
     pub fn secp256k1_ec_pubkey_parse(

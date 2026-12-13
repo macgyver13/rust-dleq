@@ -44,6 +44,18 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
         // Ensure context is destroyed on exit
         let _ctx_guard = ContextGuard(ctx);
 
+        // Blind the secret-key multiplications by G. A fresh context is not
+        // randomized, and the caller's context belongs to rust-secp256k1's own
+        // copy of libsecp256k1, so it cannot be used here. The seed hashes the
+        // secret key with aux_rand, so it stays secret even when a caller
+        // reuses aux_rand or passes zeroes.
+        let mut seed = context_seed(seckey, aux_rand);
+        let randomized = ffi::secp256k1_context_randomize(ctx, seed.as_ptr());
+        secp256k1::ffi::non_secure_erase_impl(&mut seed, [0u8; 32]);
+        if randomized != 1 {
+            return Err(DleqError::TweakFailed);
+        }
+
         // Convert rust-secp256k1 public keys to FFI format
         let ffi_pubkey_b = pubkey_to_ffi(ctx, pubkey_b)?;
 
@@ -192,6 +204,21 @@ unsafe fn pubkey_from_ffi(
         return Err(DleqError::TweakFailed);
     }
     PublicKey::from_slice(&serialized).map_err(|_| DleqError::TweakFailed)
+}
+
+/// Derives the context randomization seed from the secret key and aux_rand
+/// with its own tagged hash, so it shares nothing with the BIP-374 nonce
+/// derivation.
+fn context_seed(seckey: &SecretKey, aux_rand: &[u8; 32]) -> [u8; 32] {
+    use bitcoin_hashes::{sha256, Hash, HashEngine};
+
+    let tag = sha256::Hash::hash(b"rust-dleq/context-seed");
+    let mut engine = sha256::Hash::engine();
+    engine.input(tag.as_byte_array());
+    engine.input(tag.as_byte_array());
+    engine.input(&seckey[..]);
+    engine.input(aux_rand);
+    sha256::Hash::from_engine(engine).to_byte_array()
 }
 
 /// RAII guard for secp256k1_context to ensure cleanup.
