@@ -6,15 +6,14 @@ BIP-374 DLEQ (Discrete Log Equality) proof implementation for Bitcoin.
 
 This library implements [BIP-374](https://github.com/bitcoin/bips/blob/master/bip-0374.mediawiki) DLEQ proofs, which prove that the same discrete logarithm relationship holds across two different bases without revealing the private key. DLEQ proofs are primarily used in [BIP-352 Silent Payments](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki) to verify correct ECDH computation.
 
-**Implementation Status:** This crate is based on [libsecp256k1 PR #1651](https://github.com/bitcoin-core/secp256k1/pull/1651) and is planned to be upstreamed to [rust-secp256k1](https://github.com/rust-bitcoin/rust-secp256k1) as this implementation matures.  [Contributions](#contributing) are welcome!
+**Implementation Status:** This crate is based on [libsecp256k1 PR #1802](https://github.com/bitcoin-core/secp256k1/pull/1802) and is planned to be upstreamed to [rust-secp256k1](https://git.rust-bitcoin.org/rust-bitcoin/rust-secp256k1) as this implementation matures. [Contributions](#contributing) are welcome!
 
 ## Features
 
 - **`standalone`** (default): Pure Rust implementation using rust-secp256k1 for EC operations
-- **`native`**: Direct FFI to libsecp256k1 (requires secp256k1 git submodule)
+- **`native`**: Direct FFI to libsecp256k1 (builds the vendored secp256k1 sources by default)
 - BIP-374 v0.2.0  compliant with test vectors
 - Type-safe`DleqProof` wrapper
-- `no_std` compatible (requires`alloc`)
 - Optional serde support
 
 ## Installation
@@ -32,10 +31,10 @@ For native implementation (using libsecp256k1 directly):
 rust-dleq = { version = "0.1", default-features = false, features = ["native"] }
 ```
 
-**Note:** The `native` feature requires secp256k1 source files. The build script checks:
-1. `vendor/secp256k1/` (vendored copy, included in repo)
-2. `secp256k1/` (git submodule: `git clone --branch dleq-sp-stratospher https://github.com/macgyver13/secp256k1.git secp256k1`)
-3. Custom path via `SECP256K1_SRC` environment variable
+**Note:** The `native` feature requires secp256k1 source files. The build script checks, in order:
+1. Custom path via `SECP256K1_SRC` environment variable
+2. `secp256k1/` (git submodule: `git clone --branch dleq-module-standalone https://github.com/macgyver13/secp256k1.git secp256k1`)
+3. `vendor/secp256k1/` (vendored copy, included in repo)
 
 ## Quick Start with Just
 
@@ -57,28 +56,26 @@ just build
 ## Usage
 
 ```rust
-use rust_dleq::{generate_dleq_proof, verify_dleq_proof, DleqProof};
-use secp256k1::{Secp256k1, SecretKey, PublicKey};
+use rust_dleq::{generate_dleq_proof, verify_dleq_proof};
+use secp256k1::{rand, PublicKey, Secp256k1, SecretKey};
 
 let secp = Secp256k1::new();
 
-// Your private key
-let secret = SecretKey::from_slice(&[0x01; 32])?;
-let pubkey = PublicKey::from_secret_key(&secp, &secret);
+// a: your secret key, A = a*G
+let seckey = SecretKey::from_slice(&[0x01; 32])?;
+let pubkey_a = PublicKey::from_secret_key(&secp, &seckey);
 
-// Recipient's scan key
-let scan_key = PublicKey::from_secret_key(&secp,
+// B: the base point, the recipient's scan key in silent payments
+let pubkey_b = PublicKey::from_secret_key(&secp,
     &SecretKey::from_slice(&[0x02; 32])?);
 
-// Compute ECDH shared secret
-let ecdh_share = scan_key.mul_tweak(&secp, &secret.into())?;
+// Fresh randomness for every proof (needs secp256k1's rand-std feature)
+let aux_rand: [u8; 32] = rand::random();
 
-// Generate proof with 32 bytes of randomness
-let aux_rand = [0x03; 32];
-let proof = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None)?;
+// Also returns C = a*B, the ECDH share in silent payments
+let (proof, pubkey_c) = generate_dleq_proof(&secp, &seckey, &pubkey_b, &aux_rand, None)?;
 
-// Verify the proof
-let is_valid = verify_dleq_proof(&secp, &pubkey, &scan_key, &ecdh_share, &proof, None)?;
+let is_valid = verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None)?;
 assert!(is_valid);
 ```
 
@@ -90,15 +87,15 @@ assert!(is_valid);
 
 **Functions:**
 
-- `generate_dleq_proof(secp, secret, point, aux_rand, msg)` - Generate proof
-- `verify_dleq_proof(secp, pubkey, point, result, proof, msg)` - Verify proof
+- `generate_dleq_proof(secp, seckey, pubkey_b, aux_rand, msg)` - Generate proof, returns `(proof, pubkey_c)` where C = a*B
+- `verify_dleq_proof(secp, proof, pubkey_a, pubkey_b, pubkey_c, msg)` - Verify proof that A = a*G and C = a*B
 
 **Cargo Features:**
 
 - `standalone` (default) - Pure Rust implementation
 - `native` - libsecp256k1 FFI implementation
 - `serde` - Serialization support
-- `std` (default) - Standard library (disable for`no_std`)
+- `std` (default) - Standard library. Both backends currently require it.
 
 ## Testing
 
@@ -113,7 +110,7 @@ cargo test --features standalone
 cargo test --no-default-features --features native
 ```
 
-Test vectors from BIP-374 are in `tests/test_vectors_*.csv`.
+Test vectors from BIP-374 are read from `vendor/secp256k1/src/modules/dleq/test_vectors_*.csv`.
 
 ## Updating Vendored secp256k1 Files
 
@@ -152,8 +149,8 @@ just test    # All tests pass
 
 - [BIP-374: Discrete Log Equality Proofs](https://github.com/bitcoin/bips/blob/master/bip-0374.mediawiki)
 - [BIP-352: Silent Payments](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki)
-- [libsecp256k1 PR #1651](https://github.com/bitcoin-core/secp256k1/pull/1651)
-- [rust-secp256k1](https://github.com/rust-bitcoin/rust-secp256k1)
+- [libsecp256k1 PR #1802](https://github.com/bitcoin-core/secp256k1/pull/1802)
+- [rust-secp256k1](https://git.rust-bitcoin.org/rust-bitcoin/rust-secp256k1)
 
 ## License
 
