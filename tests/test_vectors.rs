@@ -148,10 +148,10 @@ fn test_vectors_generate_proof() {
                     failed += 1;
                 } else if !verify_dleq_proof(
                     &secp,
+                    &proof,
                     &point_a,
                     &point_b,
                     &c,
-                    &proof,
                     message.as_ref(),
                 )
                 .unwrap()
@@ -293,10 +293,10 @@ fn test_vectors_verify_proof() {
         // Verify proof with standard generator
         match verify_dleq_proof(
             &secp,
+            &proof,
             &point_a,
             &point_b,
             &point_c,
-            &proof,
             message.as_ref(),
         ) {
             Ok(is_valid) => {

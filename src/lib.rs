@@ -18,25 +18,27 @@
 //! ## Example
 //!
 //! ```
-//! use secp256k1::{Secp256k1, SecretKey, PublicKey};
+//! use secp256k1::{rand, PublicKey, Secp256k1, SecretKey};
 //! use rust_dleq::{generate_dleq_proof, verify_dleq_proof};
 //!
 //! let secp = Secp256k1::new();
 //!
-//! // Generate keypair
-//! let secret = SecretKey::from_slice(&[1u8; 32]).unwrap();
-//! let pubkey = PublicKey::from_secret_key(&secp, &secret);
+//! // a: your secret key, A = a*G
+//! let seckey = SecretKey::from_slice(&[1u8; 32]).unwrap();
+//! let pubkey_a = PublicKey::from_secret_key(&secp, &seckey);
 //!
-//! // Scan key (recipient's public key)
-//! let scan_key = PublicKey::from_secret_key(&secp,
+//! // B: the base point, the recipient's scan key in silent payments
+//! let pubkey_b = PublicKey::from_secret_key(&secp,
 //!     &SecretKey::from_slice(&[2u8; 32]).unwrap());
 //!
+//! // Fresh randomness for every proof (needs secp256k1's rand-std feature)
+//! let aux_rand: [u8; 32] = rand::random();
+//!
 //! // Generate DLEQ proof, which also returns C = a*B
-//! let aux_rand = [3u8; 32];
-//! let (proof, c) = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None).unwrap();
+//! let (proof, pubkey_c) = generate_dleq_proof(&secp, &seckey, &pubkey_b, &aux_rand, None).unwrap();
 //!
 //! // Verify the proof
-//! assert!(verify_dleq_proof(&secp, &pubkey, &scan_key, &c, &proof, None).unwrap());
+//! assert!(verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None).unwrap());
 //! ```
 
 #![cfg_attr(not(feature = "std"), no_std)]

@@ -56,27 +56,26 @@ just build
 ## Usage
 
 ```rust
-use rust_dleq::{generate_dleq_proof, verify_dleq_proof, DleqProof};
-use secp256k1::{Secp256k1, SecretKey, PublicKey};
+use rust_dleq::{generate_dleq_proof, verify_dleq_proof};
+use secp256k1::{rand, PublicKey, Secp256k1, SecretKey};
 
 let secp = Secp256k1::new();
 
-// Your private key
-let secret = SecretKey::from_slice(&[0x01; 32])?;
-let pubkey = PublicKey::from_secret_key(&secp, &secret);
+// a: your secret key, A = a*G
+let seckey = SecretKey::from_slice(&[0x01; 32])?;
+let pubkey_a = PublicKey::from_secret_key(&secp, &seckey);
 
-// Recipient's scan key
-let scan_key = PublicKey::from_secret_key(&secp,
+// B: the base point, the recipient's scan key in silent payments
+let pubkey_b = PublicKey::from_secret_key(&secp,
     &SecretKey::from_slice(&[0x02; 32])?);
 
-// Generate proof with 32 bytes of randomness. It also returns
-// C = secret * scan_key, the point the proof is about, which is the ECDH
-// share in silent payments.
-let aux_rand = [0x03; 32];
-let (proof, c) = generate_dleq_proof(&secp, &secret, &scan_key, &aux_rand, None)?;
+// Fresh randomness for every proof (needs secp256k1's rand-std feature)
+let aux_rand: [u8; 32] = rand::random();
 
-// Verify the proof
-let is_valid = verify_dleq_proof(&secp, &pubkey, &scan_key, &c, &proof, None)?;
+// Also returns C = a*B, the ECDH share in silent payments
+let (proof, pubkey_c) = generate_dleq_proof(&secp, &seckey, &pubkey_b, &aux_rand, None)?;
+
+let is_valid = verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None)?;
 assert!(is_valid);
 ```
 
@@ -88,8 +87,8 @@ assert!(is_valid);
 
 **Functions:**
 
-- `generate_dleq_proof(secp, secret, point, aux_rand, msg)` - Generate proof, returns `(proof, C)` where C = secret * point
-- `verify_dleq_proof(secp, pubkey, point, result, proof, msg)` - Verify proof
+- `generate_dleq_proof(secp, seckey, pubkey_b, aux_rand, msg)` - Generate proof, returns `(proof, pubkey_c)` where C = a*B
+- `verify_dleq_proof(secp, proof, pubkey_a, pubkey_b, pubkey_c, msg)` - Verify proof that A = a*G and C = a*B
 
 **Cargo Features:**
 
