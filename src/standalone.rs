@@ -76,8 +76,8 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 
     // Compute t = a XOR H_aux(r)
     let aux_hash = tagged_hash(DLEQ_TAG_AUX, aux_rand);
-    let a_bytes = seckey.secret_bytes();
-    let t = xor_bytes(&a_bytes, &aux_hash);
+    let mut a_bytes = seckey.secret_bytes();
+    let mut t = xor_bytes(&a_bytes, &aux_hash);
 
     // Compute nonce: k = H_nonce(t || A || C || m) mod n
     let mut engine = tagged_hash_engine(DLEQ_TAG_NONCE);
@@ -87,11 +87,18 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     if let Some(msg) = msg {
         engine.input(msg);
     }
-    let nonce_hash = sha256::Hash::from_engine(engine).to_byte_array();
-    let k = scalar_from_hash(nonce_hash);
+    let mut nonce_hash = sha256::Hash::from_engine(engine).to_byte_array();
+    let mut k = scalar_from_hash(nonce_hash);
+    wipe(&mut a_bytes);
+    wipe(&mut t);
+    wipe(&mut nonce_hash);
 
     // Check if k is zero by trying to convert to SecretKey
-    let k_key = SecretKey::from_slice(&k.to_be_bytes()).map_err(|_| DleqError::InvalidNonce)?;
+    let mut k_bytes = k.to_be_bytes();
+    k.non_secure_erase();
+    let k_key = SecretKey::from_slice(&k_bytes);
+    wipe(&mut k_bytes);
+    let mut k_key = k_key.map_err(|_| DleqError::InvalidNonce)?;
 
     // Compute R1 = k*G and R2 = k*B
     let r1 = PublicKey::from_secret_key(secp, &k_key);
@@ -100,12 +107,16 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
     // Compute challenge e = H_challenge(A, B, C, G, R1, R2, m)
     let e = dleq_challenge(&a_point, pubkey_b, &c_point, &g_point, &r1, &r2, msg);
 
-    // Compute s = k + e*a (mod n)
-    let ea = seckey.mul_tweak(&e).map_err(|_| DleqError::TweakFailed)?;
-    let s_key = k_key
-        .add_tweak(&ea.into())
-        .map_err(|_| DleqError::TweakFailed)?;
-    let s = Scalar::from(s_key);
+    // Compute s = k + e*a (mod n), clearing k and e*a on every path out.
+    let s_key = seckey.mul_tweak(&e).and_then(|mut ea| {
+        let mut ea_scalar = Scalar::from(ea);
+        ea.non_secure_erase();
+        let s_key = k_key.add_tweak(&ea_scalar);
+        ea_scalar.non_secure_erase();
+        s_key
+    });
+    k_key.non_secure_erase();
+    let s = Scalar::from(s_key.map_err(|_| DleqError::TweakFailed)?);
 
     // Construct proof: e || s
     let mut proof_bytes = [0u8; 64];
@@ -229,6 +240,13 @@ fn mul_secret(point: &PublicKey, scalar: &SecretKey) -> PublicKey {
     uncompressed[1..].copy_from_slice(&xy);
     // A nonzero scalar times a valid point is never infinity on a prime order group.
     PublicKey::from_slice(&uncompressed).expect("valid point")
+}
+
+/// Zeroes secret bytes in place with the volatile write that `SecretKey` and
+/// `Scalar` use in `non_secure_erase`, so the compiler cannot drop the clear as
+/// a dead store. Copies the compiler made elsewhere are not reached.
+fn wipe(bytes: &mut [u8; 32]) {
+    secp256k1::ffi::non_secure_erase_impl(bytes, [0u8; 32]);
 }
 
 /// Returns a SHA256 engine primed with the BIP-340 tagged hash prefix for `tag`.
