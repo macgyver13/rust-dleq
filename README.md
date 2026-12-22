@@ -95,7 +95,7 @@ assert!(is_valid);
 - `standalone` (default) - Pure Rust implementation
 - `native` - libsecp256k1 FFI implementation
 - `serde` - Serialization support
-- `std` (default) - Standard library. Both backends currently require it.
+- `std` (default) - Standard library. Required by `native`, optional for `standalone`, which still needs `alloc`.
 
 ## Testing
 
