@@ -292,9 +292,8 @@ fn dleq_challenge(
 
 /// Interprets a hash as a big-endian integer reduced mod n.
 ///
-/// BIP-374 reduces the nonce hash mod n. It keeps the challenge hash unreduced,
-/// but libsecp256k1 reduces it through `scalar_set_b32`, and this follows
-/// libsecp256k1. `Scalar::from_be_bytes` rejects values >= n instead.
+/// BIP-374 reduces the challenge hash mod n. `Scalar::from_be_bytes` rejects
+/// values >= n instead.
 fn scalar_from_hash(hash: [u8; 32]) -> Scalar {
     Scalar::from_be_bytes(reduce_mod_n(&hash)).expect("reduced below n")
 }
