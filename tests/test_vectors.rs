@@ -182,6 +182,8 @@ fn test_vectors_generate_proof() {
 #[test]
 fn test_vectors_verify_proof() {
     let secp = Secp256k1::new();
+    // Verifying needs no signing-capable context.
+    let verify_secp = Secp256k1::verification_only();
     let file = File::open("vendor/secp256k1/src/modules/dleq/test_vectors_verify_proof.csv")
         .expect("Failed to open test vectors file");
     let reader = BufReader::new(file);
@@ -292,7 +294,7 @@ fn test_vectors_verify_proof() {
 
         // Verify proof with standard generator
         match verify_dleq_proof(
-            &secp,
+            &verify_secp,
             &proof,
             &point_a,
             &point_b,
