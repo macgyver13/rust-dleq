@@ -119,7 +119,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 /// * `Ok(true)` - Proof is valid
 /// * `Ok(false)` - Proof is invalid
 /// * `Err(DleqError)` - If verification operation fails
-pub fn verify_dleq_proof<C: secp256k1::Verification + secp256k1::Signing>(
+pub fn verify_dleq_proof<C: secp256k1::Verification>(
     _secp: &Secp256k1<C>,
     proof: &DleqProof,
     pubkey_a: &PublicKey,
