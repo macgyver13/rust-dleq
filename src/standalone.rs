@@ -135,7 +135,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 ///
 /// # Arguments
 ///
-/// * `secp` - Secp256k1 context with verification and signing capabilities
+/// * `secp` - Secp256k1 context with verification capability
 /// * `proof` - DLEQ proof to verify
 /// * `pubkey_a` - Public key A = a*G
 /// * `pubkey_b` - Public key B (base point, typically a scan key in silent payments)
@@ -169,7 +169,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 /// let (proof, pubkey_c) = generate_dleq_proof(&secp, &seckey, &pubkey_b, &aux_rand, None).unwrap();
 /// assert!(verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None).unwrap());
 /// ```
-pub fn verify_dleq_proof<C: secp256k1::Verification + secp256k1::Signing>(
+pub fn verify_dleq_proof<C: secp256k1::Verification>(
     secp: &Secp256k1<C>,
     proof: &DleqProof,
     pubkey_a: &PublicKey,
@@ -188,7 +188,7 @@ pub fn verify_dleq_proof<C: secp256k1::Verification + secp256k1::Signing>(
 /// A zero e or s is rejected because it cannot be used as a tweak here. The C
 /// code would compute with it, but an honest proof has e = 0 or s = 0 only with
 /// negligible probability.
-fn verify_proof<C: secp256k1::Verification + secp256k1::Signing>(
+fn verify_proof<C: secp256k1::Verification>(
     secp: &Secp256k1<C>,
     proof: &DleqProof,
     pubkey_a: &PublicKey,
@@ -208,11 +208,8 @@ fn verify_proof<C: secp256k1::Verification + secp256k1::Signing>(
     let g_point = generator_point();
 
     // Compute R1 = s*G - e*A
-    let s_key = SecretKey::from_slice(&s.to_be_bytes()).ok()?;
-    let s_g = PublicKey::from_secret_key(secp, &s_key);
     let e_a = pubkey_a.mul_tweak(secp, &e).ok()?;
-
-    let r1 = s_g.combine(&e_a.negate(secp)).ok()?;
+    let r1 = e_a.negate(secp).add_exp_tweak(secp, &s).ok()?;
 
     // Compute R2 = s*B - e*C
     let s_b = pubkey_b.mul_tweak(secp, &s).ok()?;
@@ -295,9 +292,8 @@ fn dleq_challenge(
 
 /// Interprets a hash as a big-endian integer reduced mod n.
 ///
-/// BIP-374 reduces the nonce hash mod n. It keeps the challenge hash unreduced,
-/// but libsecp256k1 reduces it through `scalar_set_b32`, and this follows
-/// libsecp256k1. `Scalar::from_be_bytes` rejects values >= n instead.
+/// BIP-374 reduces the challenge hash mod n. `Scalar::from_be_bytes` rejects
+/// values >= n instead.
 fn scalar_from_hash(hash: [u8; 32]) -> Scalar {
     Scalar::from_be_bytes(reduce_mod_n(&hash)).expect("reduced below n")
 }

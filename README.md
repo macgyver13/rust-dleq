@@ -12,7 +12,7 @@ This library implements [BIP-374](https://github.com/bitcoin/bips/blob/master/bi
 
 - **`standalone`** (default): Pure Rust implementation using rust-secp256k1 for EC operations
 - **`native`**: Direct FFI to libsecp256k1 (builds the vendored secp256k1 sources by default)
-- BIP-374 v0.2.0  compliant with test vectors
+- BIP-374 v0.3.1  compliant with test vectors
 - Type-safe`DleqProof` wrapper
 - Optional serde support
 
@@ -95,7 +95,7 @@ assert!(is_valid);
 - `standalone` (default) - Pure Rust implementation
 - `native` - libsecp256k1 FFI implementation
 - `serde` - Serialization support
-- `std` (default) - Standard library. Both backends currently require it.
+- `std` (default) - Standard library. Required by `native`, optional for `standalone`, which still needs `alloc`.
 
 ## Testing
 
