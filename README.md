@@ -22,8 +22,10 @@ This crate has not been independently audited. Report vulnerabilities as describ
 ```toml
 [dependencies]
 rust-dleq = "0.1"
-secp256k1 = "0.29"
+secp256k1 = { version = "0.29", features = ["rand-std"] }
 ```
+
+The minimum supported Rust version is 1.74.0.
 
 ## Usage
 
@@ -55,7 +57,11 @@ assert!(is_valid);
 
 **Types:**
 
-- `DleqProof` - Type-safe 64-byte proof wrapper with serde support
+- `DleqProof` - Type-safe 64-byte proof wrapper
+- `DleqError` - Error from `generate_dleq_proof`
+- `InvalidLengthError` - Error from converting bytes that are not 64 long to a `DleqProof`
+
+The `secp256k1` crate is re-exported as `rust_dleq::secp256k1`.
 
 **Functions:**
 
@@ -64,7 +70,7 @@ assert!(is_valid);
 
 **Cargo Features:**
 
-- `serde` - Serialization support
+- `serde` - Serialization support for `DleqProof`
 - `std` (default) - Standard library. Without it the crate still needs `alloc`.
 
 ## Testing
@@ -85,6 +91,16 @@ just compare /path/to/secp256k1
 
 The last comparison was against `9b5e5e61978a60411b70ce0b904d7cd8aee5277a`.
 
+[`cargo-rbmt`](https://crates.io/crates/cargo-rbmt) tests the oldest supported Rust and dependency versions and then the newest:
+
+```bash
+cargo install cargo-rbmt@0.6.0 --locked
+just ci-test
+just update-lock-files  # Refresh Cargo-minimal.lock and Cargo-maximum.lock
+```
+
+`just ci-test` also builds without `std` for `thumbv7m-none-eabi`. That needs `arm-none-eabi-gcc` with the newlib headers.
+
 ## Contributing
 
 Contributions are welcome! Please ensure:
@@ -94,6 +110,8 @@ just fmt     # Format code
 just lint    # Run clippy
 just test    # All tests pass
 ```
+
+`just fmt` and `just lint` need the nightly toolchain named in `nightly-version`.
 
 ## Resources
 

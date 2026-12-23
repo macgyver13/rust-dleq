@@ -14,10 +14,15 @@ include = ["/src/**/*.rs", "/LICENSE", "/README.md", "/SECURITY.md"]
 [package.metadata.docs.rs]
 features = ["serde"]
 
+[package.metadata.rbmt]
+version = "0.6.0"
+toolchains = { nightly = "nightly-2026-12-12", stable = "1.100.1" }
+lock.lockfiles = ["minimal", "maximum"]
+
 [dependencies]
 secp256k1 = { version = "0.29", default-features = false }
-bitcoin_hashes = { version = "0.14", default-features = false }
-serde = { version = "1.0", default-features = false, optional = true }
+bitcoin_hashes = { version = "0.14.2", default-features = false }
+serde = { version = "1.0.20", default-features = false, optional = true }
 
 [dev-dependencies]
 secp256k1 = { version = "0.29", features = ["std", "rand-std"] }

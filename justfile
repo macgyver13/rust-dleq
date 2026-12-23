@@ -4,10 +4,6 @@ NIGHTLY_VERSION := trim(read(justfile_directory() / "nightly-version"))
 _default:
   @just --list
 
-# Install rbmt (Rust Bitcoin Maintainer Tools).
-@_install-rbmt:
-  cargo install --quiet --git https://github.com/rust-bitcoin/rust-bitcoin-maintainer-tools.git --rev $(cat {{justfile_directory()}}/rbmt-version) cargo-rbmt
-
 # Check the crate.
 check:
   cargo check --all-targets
@@ -30,29 +26,18 @@ fmt:
 
 # Generate documentation.
 docsrs *flags:
-  RUSTDOCFLAGS="--cfg docsrs -D warnings -D rustdoc::broken-intra-doc-links" cargo +{{NIGHTLY_VERSION}} doc --all-features {{flags}}
+  RUSTDOCFLAGS="--cfg docsrs -D warnings -D rustdoc::broken-intra-doc-links" cargo +{{NIGHTLY_VERSION}} doc --all-features --no-deps {{flags}}
 
-# Update the recent and minimal lock files using rbmt.
+# Update the minimal and maximum lock files (needs cargo-rbmt).
 [group('tools')]
-@update-lock-files: _install-rbmt
-  rustup run {{NIGHTLY_VERSION}} cargo rbmt lock
+update-lock-files:
+  cargo rbmt lock
 
-# Run CI tasks with rbmt.
+# Test the oldest supported Rust and dependencies, then the newest (needs cargo-rbmt).
 [group('ci')]
-@ci task toolchain="stable" lock="recent": _install-rbmt
-  RBMT_LOG_LEVEL=quiet rustup run {{toolchain}} cargo rbmt --lock-file {{lock}} {{task}}
-
-# Test crate.
-[group('ci')]
-ci-test: (ci "test stable")
-
-# Lint crate.
-[group('ci')]
-ci-lint: (ci "lint" NIGHTLY_VERSION)
-
-# Bitcoin core integration tests.
-[group('ci')]
-ci-integration: (ci "integration")
+ci-test:
+  cargo rbmt test --toolchain msrv --lockfile minimal
+  cargo rbmt test --toolchain stable --lockfile maximum
 
 # Compare the crate with the DLEQ module of a libsecp256k1 checkout.
 [group('tools')]

@@ -2,7 +2,6 @@
 
 //! Shared types for DLEQ proofs.
 
-#[cfg(not(feature = "std"))]
 use alloc::vec::Vec;
 
 use core::fmt;
