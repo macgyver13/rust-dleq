@@ -153,9 +153,7 @@ fn test_vectors_generate_proof() {
                     &point_b,
                     &c,
                     message.as_ref(),
-                )
-                .unwrap()
-                {
+                ) {
                     println!("  FAILED: Proof does not verify against the returned C");
                     failed += 1;
                 } else {
@@ -293,30 +291,23 @@ fn test_vectors_verify_proof() {
         };
 
         // Verify proof with standard generator
-        match verify_dleq_proof(
+        let is_valid = verify_dleq_proof(
             &verify_secp,
             &proof,
             &point_a,
             &point_b,
             &point_c,
             message.as_ref(),
-        ) {
-            Ok(is_valid) => {
-                if is_valid == expected_success {
-                    println!(
-                        "  PASSED: Verification result matches expected ({})",
-                        expected_success
-                    );
-                    passed += 1;
-                } else {
-                    println!("  FAILED: Expected {}, got {}", expected_success, is_valid);
-                    failed += 1;
-                }
-            }
-            Err(e) => {
-                println!("  FAILED: Verification error: {}", e);
-                failed += 1;
-            }
+        );
+        if is_valid == expected_success {
+            println!(
+                "  PASSED: Verification result matches expected ({})",
+                expected_success
+            );
+            passed += 1;
+        } else {
+            println!("  FAILED: Expected {}, got {}", expected_success, is_valid);
+            failed += 1;
         }
     }
 

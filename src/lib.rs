@@ -38,7 +38,7 @@
 //! let (proof, pubkey_c) = generate_dleq_proof(&secp, &seckey, &pubkey_b, &aux_rand, None).unwrap();
 //!
 //! // Verify the proof
-//! assert!(verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None).unwrap());
+//! assert!(verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None));
 //! ```
 
 #![cfg_attr(not(feature = "std"), no_std)]

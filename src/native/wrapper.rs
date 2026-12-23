@@ -37,9 +37,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
         let ctx = ffi::secp256k1_context_create(
             ffi::SECP256K1_CONTEXT_SIGN | ffi::SECP256K1_CONTEXT_VERIFY,
         );
-        if ctx.is_null() {
-            return Err(DleqError::TweakFailed);
-        }
+        assert!(!ctx.is_null());
 
         // Ensure context is destroyed on exit
         let _ctx_guard = ContextGuard(ctx);
@@ -52,12 +50,10 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
         let mut seed = context_seed(seckey, aux_rand);
         let randomized = ffi::secp256k1_context_randomize(ctx, seed.as_ptr());
         secp256k1::ffi::non_secure_erase_impl(&mut seed, [0u8; 32]);
-        if randomized != 1 {
-            return Err(DleqError::TweakFailed);
-        }
+        assert_eq!(randomized, 1);
 
         // Convert rust-secp256k1 public keys to FFI format
-        let ffi_pubkey_b = pubkey_to_ffi(ctx, pubkey_b)?;
+        let ffi_pubkey_b = pubkey_to_ffi(ctx, pubkey_b);
 
         // Prepare proof structure
         let mut proof = ffi::secp256k1_dleq_proof { data: [0u8; 64] };
@@ -96,7 +92,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
             return Err(DleqError::SelfVerificationFailed);
         }
 
-        let c = pubkey_from_ffi(ctx, &ffi_pubkey_c)?;
+        let c = pubkey_from_ffi(ctx, &ffi_pubkey_c);
 
         // Convert FFI proof to DleqProof
         Ok((DleqProof(proof.data), c))
@@ -116,9 +112,7 @@ pub fn generate_dleq_proof<C: secp256k1::Signing + secp256k1::Verification>(
 /// * `msg` - Optional 32-byte message
 ///
 /// # Returns
-/// * `Ok(true)` - Proof is valid
-/// * `Ok(false)` - Proof is invalid
-/// * `Err(DleqError)` - If verification operation fails
+/// `true` if the proof is valid, `false` if it is not.
 pub fn verify_dleq_proof<C: secp256k1::Verification>(
     _secp: &Secp256k1<C>,
     proof: &DleqProof,
@@ -126,21 +120,19 @@ pub fn verify_dleq_proof<C: secp256k1::Verification>(
     pubkey_b: &PublicKey,
     pubkey_c: &PublicKey,
     msg: Option<&[u8; 32]>,
-) -> Result<bool, DleqError> {
+) -> bool {
     unsafe {
         // Create a context for the native library
         let ctx = ffi::secp256k1_context_create(ffi::SECP256K1_CONTEXT_VERIFY);
-        if ctx.is_null() {
-            return Err(DleqError::InvalidProof);
-        }
+        assert!(!ctx.is_null());
 
         // Ensure context is destroyed on exit
         let _ctx_guard = ContextGuard(ctx);
 
         // Convert rust-secp256k1 public keys to FFI format
-        let ffi_pubkey_a = pubkey_to_ffi(ctx, pubkey_a)?;
-        let ffi_pubkey_b = pubkey_to_ffi(ctx, pubkey_b)?;
-        let ffi_pubkey_c = pubkey_to_ffi(ctx, pubkey_c)?;
+        let ffi_pubkey_a = pubkey_to_ffi(ctx, pubkey_a);
+        let ffi_pubkey_b = pubkey_to_ffi(ctx, pubkey_b);
+        let ffi_pubkey_c = pubkey_to_ffi(ctx, pubkey_c);
 
         // Parse proof into FFI format
         let ffi_proof = ffi::secp256k1_dleq_proof { data: proof.0 };
@@ -155,7 +147,7 @@ pub fn verify_dleq_proof<C: secp256k1::Verification>(
             msg.map(|msg| msg.as_ptr()).unwrap_or(core::ptr::null()),
         );
 
-        Ok(result == 1)
+        result == 1
     }
 }
 
@@ -166,7 +158,7 @@ pub fn verify_dleq_proof<C: secp256k1::Verification>(
 unsafe fn pubkey_to_ffi(
     ctx: *const ffi::secp256k1_context,
     pubkey: &PublicKey,
-) -> Result<ffi::secp256k1_pubkey, DleqError> {
+) -> ffi::secp256k1_pubkey {
     let mut ffi_pubkey = ffi::secp256k1_pubkey { data: [0u8; 64] };
 
     // Serialize the public key to compressed format
@@ -176,11 +168,9 @@ unsafe fn pubkey_to_ffi(
     let result =
         ffi::secp256k1_ec_pubkey_parse(ctx, &mut ffi_pubkey, serialized.as_ptr(), serialized.len());
 
-    if result != 1 {
-        return Err(DleqError::InvalidProof);
-    }
+    assert_eq!(result, 1, "a PublicKey is always a valid point");
 
-    Ok(ffi_pubkey)
+    ffi_pubkey
 }
 
 /// Convert an FFI public key back to a rust-secp256k1 PublicKey.
@@ -190,7 +180,7 @@ unsafe fn pubkey_to_ffi(
 unsafe fn pubkey_from_ffi(
     ctx: *const ffi::secp256k1_context,
     ffi_pubkey: &ffi::secp256k1_pubkey,
-) -> Result<PublicKey, DleqError> {
+) -> PublicKey {
     let mut serialized = [0u8; 33];
     let mut len = serialized.len();
     let result = ffi::secp256k1_ec_pubkey_serialize(
@@ -200,10 +190,8 @@ unsafe fn pubkey_from_ffi(
         ffi_pubkey,
         ffi::SECP256K1_EC_COMPRESSED,
     );
-    if result != 1 || len != serialized.len() {
-        return Err(DleqError::TweakFailed);
-    }
-    PublicKey::from_slice(&serialized).map_err(|_| DleqError::TweakFailed)
+    assert_eq!(result, 1);
+    PublicKey::from_slice(&serialized).expect("C is a valid point")
 }
 
 /// Derives the context randomization seed from the secret key and aux_rand
@@ -251,8 +239,7 @@ mod tests {
 
         let a = PublicKey::from_secret_key(&secp, &secret);
 
-        let valid = verify_dleq_proof(&secp, &proof, &a, &b, &c, None)
-            .expect("verification should succeed");
+        let valid = verify_dleq_proof(&secp, &proof, &a, &b, &c, None);
 
         assert!(valid, "proof should be valid");
     }
@@ -270,8 +257,7 @@ mod tests {
 
         let a = PublicKey::from_secret_key(&secp, &secret);
 
-        let valid = verify_dleq_proof(&secp, &proof, &a, &b, &c, Some(&message))
-            .expect("verification should succeed");
+        let valid = verify_dleq_proof(&secp, &proof, &a, &b, &c, Some(&message));
 
         assert!(valid, "proof with message should be valid");
     }
@@ -289,8 +275,7 @@ mod tests {
         // Create invalid proof
         let invalid_proof = DleqProof([0u8; 64]);
 
-        let valid = verify_dleq_proof(&secp, &invalid_proof, &a, &b, &c, None)
-            .expect("verification should succeed");
+        let valid = verify_dleq_proof(&secp, &invalid_proof, &a, &b, &c, None);
 
         assert!(!valid, "invalid proof should not verify");
     }

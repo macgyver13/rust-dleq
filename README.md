@@ -75,7 +75,7 @@ let aux_rand: [u8; 32] = rand::random();
 // Also returns C = a*B, the ECDH share in silent payments
 let (proof, pubkey_c) = generate_dleq_proof(&secp, &seckey, &pubkey_b, &aux_rand, None)?;
 
-let is_valid = verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None)?;
+let is_valid = verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None);
 assert!(is_valid);
 ```
 
