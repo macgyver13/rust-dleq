@@ -8,6 +8,8 @@ This library implements [BIP-374](https://github.com/bitcoin/bips/blob/master/bi
 
 **Implementation Status:** This crate is based on [libsecp256k1 PR #1802](https://github.com/bitcoin-core/secp256k1/pull/1802) and is planned to be upstreamed to [rust-secp256k1](https://git.rust-bitcoin.org/rust-bitcoin/rust-secp256k1) as this implementation matures. [Contributions](#contributing) are welcome!
 
+This crate has not been independently audited. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
 ## Features
 
 - Written in Rust, with rust-secp256k1 doing the elliptic curve operations
@@ -102,4 +104,4 @@ just test    # All tests pass
 
 ## License
 
-CC0-1.0 - Public Domain
+This crate is released under [CC0-1.0](LICENSE).

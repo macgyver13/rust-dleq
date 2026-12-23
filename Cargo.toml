@@ -3,12 +3,16 @@ name = "rust-dleq"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.74.0"
-authors = ["macgyver13 <macgyver.dev@proton.me>"]
+authors = ["macgyver13 <macgyver.sp@proton.me>"]
 license = "CC0-1.0"
 description = "BIP-374 DLEQ (Discrete Log Equality) proof generation and verification"
 repository = "https://github.com/macgyver13/rust-dleq"
-keywords = ["dleq", "bip-374", "libsecp256k1"]
+keywords = ["dleq", "bip-374", "bip374"]
 categories = ["cryptography::cryptocurrencies"]
+include = ["/src/**/*.rs", "/LICENSE", "/README.md", "/SECURITY.md"]
+
+[package.metadata.docs.rs]
+features = ["serde"]
 
 [dependencies]
 secp256k1 = { version = "0.29", default-features = false }
