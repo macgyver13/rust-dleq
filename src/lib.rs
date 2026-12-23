@@ -8,12 +8,7 @@
 //! DLEQ proofs as specified in BIP-374. DLEQ proofs demonstrate that the same
 //! discrete logarithm relationship holds across two different bases.
 //!
-//! ## Features
-//!
-//! This crate provides two implementations:
-//!
-//! - **`standalone`** (default): Pure Rust implementation using rust-secp256k1 for EC operations
-//! - **`native`**: Uses libsecp256k1 from PR #1802 (builds the vendored sources by default)
+//! The proofs are computed in Rust, with rust-secp256k1 doing the elliptic curve operations.
 //!
 //! ## Example
 //!
@@ -62,24 +57,8 @@ extern crate std;
 /// A version mismatch is a hard compile error, not a warning.
 pub use secp256k1;
 
-// Shared types (always available)
 mod types;
 pub use types::{DleqError, DleqProof, InvalidLengthError};
 
-// Feature-gated implementations
-#[cfg(all(feature = "standalone", not(feature = "native")))]
 mod standalone;
-#[cfg(all(feature = "standalone", not(feature = "native")))]
 pub use standalone::{generate_dleq_proof, verify_dleq_proof};
-
-#[cfg(all(feature = "native", not(feature = "standalone")))]
-mod native;
-#[cfg(all(feature = "native", not(feature = "standalone")))]
-pub use native::{generate_dleq_proof, verify_dleq_proof};
-
-// Error if both or neither features are enabled
-#[cfg(all(feature = "standalone", feature = "native"))]
-compile_error!("Cannot enable both 'standalone' and 'native' features. Choose one.");
-
-#[cfg(not(any(feature = "standalone", feature = "native")))]
-compile_error!("Must enable either 'standalone' or 'native' feature.");
