@@ -4,153 +4,42 @@ NIGHTLY_VERSION := trim(read(justfile_directory() / "nightly-version"))
 _default:
   @just --list
 
-# Install rbmt (Rust Bitcoin Maintainer Tools).
-@_install-rbmt:
-  cargo install --quiet --git https://github.com/rust-bitcoin/rust-bitcoin-maintainer-tools.git --rev $(cat {{justfile_directory()}}/rbmt-version) cargo-rbmt
+# Check the crate.
+check:
+  cargo check --all-targets
 
-# Check everything with both feature sets.
-check: check-native check-standalone
+# Build the crate.
+build:
+  cargo build --all-targets
 
-# Build everything with both feature sets.
-build: build-native build-standalone
+# Test the crate.
+test:
+  cargo test
 
-# Test everything with both feature sets.
-test: test-native test-standalone
-
-# Lint everything with both feature sets.
-lint: lint-native lint-standalone
+# Lint the crate.
+lint:
+  cargo +{{NIGHTLY_VERSION}} clippy --all-targets --all-features -- --deny warnings
 
 # Run cargo fmt
 fmt:
-  cargo +{{NIGHTLY_VERSION}} fmt --all
-
-# Check with native features.
-[group('native')]
-check-native:
-  cargo check --all --all-targets --no-default-features --features native
-
-# Build with native features.
-[group('native')]
-build-native:
-  cargo build --all --all-targets --no-default-features --features native
-
-# Test with native features.
-[group('native')]
-test-native:
-  cargo test --all-targets --no-default-features --features native
-
-# Lint with native features.
-[group('native')]
-lint-native:
-  cargo +{{NIGHTLY_VERSION}} clippy --all --all-targets --no-default-features --features native -- --deny warnings
-
-# Check with standalone features.
-[group('standalone')]
-check-standalone:
-  cargo check --all --all-targets --no-default-features --features standalone
-
-# Build with standalone features.
-[group('standalone')]
-build-standalone:
-  cargo build --all --all-targets --no-default-features --features standalone
-
-# Test with standalone features.
-[group('standalone')]
-test-standalone:
-  cargo test --all-targets --no-default-features --features standalone
-
-# Lint with standalone features.
-[group('standalone')]
-lint-standalone:
-  cargo +{{NIGHTLY_VERSION}} clippy --all --all-targets --no-default-features --features standalone -- --deny warnings
+  cargo +{{NIGHTLY_VERSION}} fmt --all --manifest-path native/Cargo.toml
 
 # Generate documentation.
 docsrs *flags:
-  RUSTDOCFLAGS="--cfg docsrs -D warnings -D rustdoc::broken-intra-doc-links" cargo +{{NIGHTLY_VERSION}} doc --all-features {{flags}}
+  RUSTDOCFLAGS="--cfg docsrs -D warnings -D rustdoc::broken-intra-doc-links" cargo +{{NIGHTLY_VERSION}} doc --all-features --no-deps {{flags}}
 
-# Update the recent and minimal lock files using rbmt.
+# Update the minimal and maximum lock files (needs cargo-rbmt).
 [group('tools')]
-@update-lock-files: _install-rbmt
-  rustup run {{NIGHTLY_VERSION}} cargo rbmt lock
+update-lock-files:
+  cargo rbmt lock
 
-# Run CI tasks with rbmt.
+# Test the oldest supported Rust and dependencies, then the newest (needs cargo-rbmt).
 [group('ci')]
-@ci task toolchain="stable" lock="recent": _install-rbmt
-  RBMT_LOG_LEVEL=quiet rustup run {{toolchain}} cargo rbmt --lock-file {{lock}} {{task}}
+ci-test:
+  cargo rbmt test --toolchain msrv --lockfile minimal
+  cargo rbmt test --toolchain stable --lockfile maximum
 
-# Test crate.
-[group('ci')]
-ci-test: (ci "test stable")
-
-# Lint crate.
-[group('ci')]
-ci-lint: (ci "lint" NIGHTLY_VERSION)
-
-# Bitcoin core integration tests.
-[group('ci')]
-ci-integration: (ci "integration")
-
-# Update vendored secp256k1 files from upstream.
+# Compare the crate with the DLEQ module of a libsecp256k1 checkout.
 [group('tools')]
-update-vendor secp_path="":
-  #!/usr/bin/env bash
-  set -euo pipefail
-
-  # Use provided path or default to $HOME/src/secp256k1
-  if [ -n "{{secp_path}}" ]; then
-    SECP_SRC="{{secp_path}}"
-  else
-    SECP_SRC="$HOME/src/secp256k1"
-  fi
-
-  VENDOR_DIR="{{justfile_directory()}}/vendor/secp256k1"
-
-  if [ ! -d "$SECP_SRC" ]; then
-    echo "Error: secp256k1 source not found at $SECP_SRC"
-    echo "Usage: just update-vendor [path-to-secp256k1]"
-    echo "Default: \$HOME/src/secp256k1"
-    exit 1
-  fi
-
-  echo "Updating vendored secp256k1 from $SECP_SRC..."
-
-  # Clean existing vendored files to avoid bloat
-  echo "  - Cleaning existing vendored files..."
-  rm -rf "$VENDOR_DIR/include/secp256k1"*.h
-  rm -rf "$VENDOR_DIR/src/modules"/*
-  rm -f "$VENDOR_DIR/src"/*.h
-  rm -f "$VENDOR_DIR/src/secp256k1.c"
-  rm -f "$VENDOR_DIR/src/precomputed"*.c
-
-  # Copy headers
-  echo "  - Copying headers..."
-  cp -R "$SECP_SRC"/include/secp256k1* "$VENDOR_DIR/include/"
-
-  # Copy module implementations
-  echo "  - Copying modules..."
-  cp -R "$SECP_SRC"/src/modules/* "$VENDOR_DIR/src/modules/"
-
-  # Copy source headers
-  echo "  - Copying source headers..."
-  cp "$SECP_SRC"/src/*.h "$VENDOR_DIR/src/"
-
-  # Copy main secp256k1.c
-  echo "  - Copying secp256k1.c..."
-  cp "$SECP_SRC"/src/secp256k1.c "$VENDOR_DIR/src/"
-
-  # Copy precomputed tables
-  echo "  - Copying precomputed tables..."
-  cp "$SECP_SRC"/src/precomputed_ecmult.c "$VENDOR_DIR/src/"
-  cp "$SECP_SRC"/src/precomputed_ecmult_gen.c "$VENDOR_DIR/src/"
-
-  echo "✓ Vendored files updated successfully!"
-  echo ""
-  echo "Updated files:"
-  echo "  - Headers:       include/secp256k1*.h"
-  echo "  - Modules:       src/modules/*"
-  echo "  - Source:        src/*.h, src/secp256k1.c"
-  echo "  - Tables:        src/precomputed_*.c"
-  echo ""
-  echo "Next steps:"
-  echo "  Test native build:  just test-native"
-  
+compare secp_path:
+  SECP256K1_SRC="$(realpath {{quote(secp_path)}})" cargo test --manifest-path native/Cargo.toml

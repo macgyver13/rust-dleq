@@ -2,7 +2,6 @@
 
 //! Shared types for DLEQ proofs.
 
-#[cfg(not(feature = "std"))]
 use alloc::vec::Vec;
 
 use core::fmt;
@@ -136,19 +135,12 @@ impl fmt::Display for InvalidLengthError {
 #[cfg(feature = "std")]
 impl std::error::Error for InvalidLengthError {}
 
-/// Error when generating or verifying a DLEQ proof.
+/// Error when generating a DLEQ proof.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DleqError {
-    /// Invalid nonce scalar.
+    /// The derived nonce cannot be used. Retry with a different `aux_rand`.
     InvalidNonce,
-    /// Invalid challenge scalar.
-    InvalidChallenge,
-    /// Invalid proof bytes.
-    InvalidProof,
-    /// Tweak operation failed.
-    TweakFailed,
-    /// Point combination failed.
-    PointCombineFailed,
     /// Self-verification of generated proof failed.
     SelfVerificationFailed,
 }
@@ -157,10 +149,6 @@ impl fmt::Display for DleqError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             DleqError::InvalidNonce => write!(f, "invalid nonce scalar"),
-            DleqError::InvalidChallenge => write!(f, "invalid challenge scalar"),
-            DleqError::InvalidProof => write!(f, "invalid proof bytes"),
-            DleqError::TweakFailed => write!(f, "tweak operation failed"),
-            DleqError::PointCombineFailed => write!(f, "point combination failed"),
             DleqError::SelfVerificationFailed => write!(f, "self-verification of proof failed"),
         }
     }

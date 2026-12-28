@@ -8,12 +8,13 @@ This library implements [BIP-374](https://github.com/bitcoin/bips/blob/master/bi
 
 **Implementation Status:** This crate is based on [libsecp256k1 PR #1802](https://github.com/bitcoin-core/secp256k1/pull/1802) and is planned to be upstreamed to [rust-secp256k1](https://git.rust-bitcoin.org/rust-bitcoin/rust-secp256k1) as this implementation matures. [Contributions](#contributing) are welcome!
 
+This crate has not been independently audited. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
 ## Features
 
-- **`standalone`** (default): Pure Rust implementation using rust-secp256k1 for EC operations
-- **`native`**: Direct FFI to libsecp256k1 (builds the vendored secp256k1 sources by default)
-- BIP-374 v0.2.0  compliant with test vectors
-- Type-safe`DleqProof` wrapper
+- Written in Rust, with rust-secp256k1 doing the elliptic curve operations
+- BIP-374 v0.3.1 compliant with test vectors
+- Type-safe `DleqProof` wrapper
 - Optional serde support
 
 ## Installation
@@ -21,37 +22,10 @@ This library implements [BIP-374](https://github.com/bitcoin/bips/blob/master/bi
 ```toml
 [dependencies]
 rust-dleq = "0.1"
-secp256k1 = "0.29"
+secp256k1 = { version = "0.29", features = ["rand-std"] }
 ```
 
-For native implementation (using libsecp256k1 directly):
-
-```toml
-[dependencies]
-rust-dleq = { version = "0.1", default-features = false, features = ["native"] }
-```
-
-**Note:** The `native` feature requires secp256k1 source files. The build script checks, in order:
-1. Custom path via `SECP256K1_SRC` environment variable
-2. `secp256k1/` (git submodule: `git clone --branch dleq-module-standalone https://github.com/macgyver13/secp256k1.git secp256k1`)
-3. `vendor/secp256k1/` (vendored copy, included in repo)
-
-## Quick Start with Just
-
-This project uses [`just`](https://github.com/casey/just) for task running:
-
-```bash
-# Test with standalone (default, pure Rust)
-just test-standalone
-
-# Test with native (libsecp256k1 FFI)
-just test-native
-
-# Run all checks and tests for both implementations
-just check
-just test
-just build
-```
+The minimum supported Rust version is 1.74.0.
 
 ## Usage
 
@@ -75,7 +49,7 @@ let aux_rand: [u8; 32] = rand::random();
 // Also returns C = a*B, the ECDH share in silent payments
 let (proof, pubkey_c) = generate_dleq_proof(&secp, &seckey, &pubkey_b, &aux_rand, None)?;
 
-let is_valid = verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None)?;
+let is_valid = verify_dleq_proof(&secp, &proof, &pubkey_a, &pubkey_b, &pubkey_c, None);
 assert!(is_valid);
 ```
 
@@ -83,7 +57,11 @@ assert!(is_valid);
 
 **Types:**
 
-- `DleqProof` - Type-safe 64-byte proof wrapper with serde support
+- `DleqProof` - Type-safe 64-byte proof wrapper
+- `DleqError` - Error from `generate_dleq_proof`
+- `InvalidLengthError` - Error from converting bytes that are not 64 long to a `DleqProof`
+
+The `secp256k1` crate is re-exported as `rust_dleq::secp256k1`.
 
 **Functions:**
 
@@ -92,48 +70,36 @@ assert!(is_valid);
 
 **Cargo Features:**
 
-- `standalone` (default) - Pure Rust implementation
-- `native` - libsecp256k1 FFI implementation
-- `serde` - Serialization support
-- `std` (default) - Standard library. Both backends currently require it.
+- `serde` - Serialization support for `DleqProof`
+- `std` (default) - Standard library. Without it the crate still needs `alloc`.
 
 ## Testing
 
-```bash
-# Using just (recommended)
-just test              # Test both implementations
-just test-standalone   # Test standalone only
-just test-native       # Test native only
-
-# Using cargo directly
-cargo test --features standalone
-cargo test --no-default-features --features native
-```
-
-Test vectors from BIP-374 are read from `vendor/secp256k1/src/modules/dleq/test_vectors_*.csv`.
-
-## Updating Vendored secp256k1 Files
-
-The `native` feature uses vendored secp256k1 C library files with DLEQ support. To update these files from your local secp256k1 repository:
+This project uses [`just`](https://github.com/casey/just) for task running:
 
 ```bash
-# Use default path ($HOME/src/secp256k1)
-just update-vendor
-
-# Or specify a custom path
-just update-vendor /path/to/secp256k1
+just test
 ```
 
-This command:
-- Cleans existing vendored files to avoid bloat
-- Copies headers, modules, and precomputed tables (~3.3MB)
-- Ensures the vendored copy stays in sync with upstream
+The BIP-374 test vectors are in `tests/data`.
 
-**What gets updated:**
-- Public API headers (`include/secp256k1*.h`)
-- Module implementations (`src/modules/*`)
-- Source headers and main file (`src/*.h`, `src/secp256k1.c`)
-- Precomputed tables (`src/precomputed_*.c` - 2.5MB)
+The unpublished [`native`](https://github.com/macgyver13/rust-dleq/tree/master/native) crate binds the DLEQ module from libsecp256k1 PR #1802. Its tests check that both implementations produce the same proofs and accept or reject the same inputs. Run them against a checkout of that PR before a release and after any change to the proof code:
+
+```bash
+just compare /path/to/secp256k1
+```
+
+The last comparison was against `9b5e5e61978a60411b70ce0b904d7cd8aee5277a`.
+
+[`cargo-rbmt`](https://crates.io/crates/cargo-rbmt) tests the oldest supported Rust and dependency versions and then the newest:
+
+```bash
+cargo install cargo-rbmt@0.6.0 --locked
+just ci-test
+just update-lock-files  # Refresh Cargo-minimal.lock and Cargo-maximum.lock
+```
+
+`just ci-test` also builds without `std` for `thumbv7m-none-eabi`. That needs `arm-none-eabi-gcc` with the newlib headers.
 
 ## Contributing
 
@@ -141,9 +107,11 @@ Contributions are welcome! Please ensure:
 
 ```bash
 just fmt     # Format code
-just lint    # Run clippy on both implementations
+just lint    # Run clippy
 just test    # All tests pass
 ```
+
+`just fmt` and `just lint` need the nightly toolchain named in `nightly-version`.
 
 ## Resources
 
@@ -154,4 +122,4 @@ just test    # All tests pass
 
 ## License
 
-CC0-1.0 - Public Domain
+This crate is released under [CC0-1.0](LICENSE).
